@@ -275,6 +275,14 @@ The review checks the result against the agreed draft and the foundation; if
 `config.design.export_pfad` is set, an image of it goes into the PR. A
 reviewer who has to open the design tool first won't review the design.
 
+If the tool is driven through an MCP, `/scraude:board-init` also offers to
+add a project skill at `.claude/skills/<tool>/`: the file's library, the
+signatures you actually need, the pitfalls someone already hit. It replaces
+the MCP's own primer, which otherwise gets read afresh in every chat and
+easily runs to several thousand tokens. The failed attempts cost more than
+any documentation though — and whatever went wrong once belongs in that
+cheat sheet, not in the chat log.
+
 ---
 
 ## Commands

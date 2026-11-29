@@ -271,6 +271,14 @@ Beim Review wird gegen den abgestimmten Stand und das Fundament geprüft; ist
 `config.design.export_pfad` gesetzt, wandert ein Bild davon mit in den PR.
 Ein Reviewer, der erst das Design-Tool öffnen muss, prüft das Design nicht.
 
+Wird das Tool über einen MCP bedient, bietet `/scraude:board-init` zusätzlich
+an, ein Projekt-Skill `.claude/skills/<tool>/` anzulegen: die Bibliothek der
+Datei, die nötigen Signaturen, die bekannten Stolperstellen. Es ersetzt den
+Einführungstext des MCP, der sonst in jedem Chat erneut gelesen wird und
+leicht mehrere Tausend Token kostet. Teurer als jede Doku sind aber die
+Fehlversuche — und was einmal schiefgegangen ist, gehört in den Spickzettel,
+nicht in den Chatverlauf.
+
 ---
 
 ## Befehle

@@ -249,6 +249,20 @@ zweites Orange und ein zweiter Button-Radius entstehen in fünf Minuten und
 sind danach in jedem Screen, und niemand weiß mehr, welcher der richtige
 war.
 
+**Ein Spickzettel im Projekt statt Doku bei jedem Aufruf.** Wird das
+Design-Tool über einen MCP bedient, kostet dessen Einführungstext leicht
+mehrere Tausend Token — pro Chat, jedes Mal, und der größte Teil davon
+betrifft Dinge, die in diesem Projekt nie vorkommen. In das Projekt gehört
+deshalb ein eigenes Skill (`.claude/skills/<tool>/`): die Bibliothek der
+Datei, die paar Signaturen, die man wirklich braucht, und vor allem die
+Stolperstellen, über die schon jemand gefallen ist. Eine `fundament`-Zeile
+verweist darauf, damit es in jedem Briefing auftaucht.
+
+Der Nutzen ist nicht nur der Preis des Einführungstexts. Ein Chat, der die
+Fehler des letzten kennt, probiert nicht dieselben drei Varianten durch —
+und diese fehlgeschlagenen Versuche kosten mehr als jede Doku. Was einmal
+schiefgegangen ist, gehört in den Spickzettel, nicht in den Chatverlauf.
+
 **Wann ein Ticket Design bekommt.** Ändert sich etwas, das ein Nutzer sieht
 — neuer Screen, neues Element, anderes Verhalten an der Oberfläche —, trägt
 das Ticket `design`. Reines Refactoring, Logik hinter der Oberfläche und

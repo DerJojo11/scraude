@@ -49,5 +49,13 @@ Danach prüfen und **als Bullet-Liste** (Kernprinzip 11) mitteilen:
   Textstile, Komponenten). Will der User das nicht, bleibt `design.tool`
   leer und Design kommt in Scraude schlicht nicht vor. Nicht drängen.
 
+- Steht `design.tool` und wird das Tool über einen MCP bedient: zusätzlich
+  anbieten, ein Projekt-Skill `.claude/skills/<tool>/SKILL.md` anzulegen —
+  Bibliothek der Datei, nötige Signaturen, bekannte Stolperstellen — und
+  eine `fundament`-Zeile, die darauf verweist. Es ersetzt den
+  Einführungstext des MCP, der sonst in jedem Chat erneut gelesen wird.
+  Beim ersten Mal steht darin naturgemäß wenig; es wächst mit jedem Fehler,
+  der nicht zweimal passieren soll.
+
 Abschluss-Hinweis: nächster sinnvoller Schritt ist `/ticket-new "<Titel>"`
 oder `/sprint-plan`.
