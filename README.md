@@ -32,6 +32,8 @@ Claude Code schreibt zuverlässig Code. Was fehlt, ist alles drumherum: der
 | **Umbenennen in 40 Dateien** | dasselbe große Modell wie für eine Race Condition | mechanische Tickets laufen auf einem kleineren Modell |
 | **Review** | der rohe Diff, so gründlich wie die Zeit gerade reicht | ein zweiter Agent prüft vorher gegen die Ticket-Beschreibung |
 | **Scope** | wächst, bis der PR nicht mehr prüfbar ist | Tickets sind auf reviewbare Diffs geschnitten, Scope-Zuwachs wird gemeldet |
+| **„Fertig"** | so, wie es der gemeint hat, der es gebaut hat | testbare Akzeptanzkriterien, abgehakt von einem Agenten, der den Verlauf nicht kennt |
+| **Beschluss von vor drei Monaten** | der nächste Chat entscheidet es neu, oft anders | steht als Beschluss im Wissensspeicher und gilt, bis du ihn änderst |
 
 Nichts davon ist ein Claude-Problem. Es ist das, was in einem Team sonst das
 Board erledigt — und genau das fehlt, wenn man allein mit einem Agenten
@@ -48,6 +50,10 @@ externes Tool, ohne Account, ohne Server:
 | 🔒 **Sprint-Lock** | Läuft ein Sprint, kommt nichts Neues mehr hinein. Alles Neue landet im Backlog, egal wie dringend es wirkt. |
 | 🪝 **Nebenthemen auffangen** | Hat es mit dem laufenden Ticket nichts zu tun, wird es still als Backlog-Ticket notiert. Betrifft es das laufende Ticket, meldet Claude es sofort. |
 | 🌿 **Ein Branch, ein PR pro Ticket** | `feature/T-<id>-<slug>`, PR über `gh` oder `glab`. Die Tickets sind von Anfang an so geschnitten, dass der Diff reviewbar bleibt. |
+| 🧱 **Ein Wissensspeicher gegen Amnesie** | Beschlüsse zu Architektur, Fachlichkeit und UI-Zuständen liegen als ADRs in `.scraude/knowledge/` — versioniert, und nichts davon wird stillschweigend überschrieben. |
+| 🚦 **Gatekeeper statt Zuruf** | Ein Ticket kommt nur mit testbaren Akzeptanzkriterien, geklärten Edge Cases und geprüften Projektbeschlüssen in den Sprint. Danach darf ohne Rückfragen gearbeitet werden. |
+| 🧪 **AC-Abnahme gegen die laufende Anwendung** | Ein eigener Agent baut, testet und prüft jedes Kriterium — er sieht Ticket und Code, nicht die Begründungen des Umsetzers. |
+| 🌳 **Sprint-Branch als Kontrollpunkt** | Ticket-PRs laufen gegen `sprint/<n>`. Nach `main` geht erst der fertige Sprint, nach deinem Test und deiner Freigabe. |
 | 🧠 **Das passende Modell** | Jedes Ticket trägt eine Komplexität. Einfache Tickets übernimmt ein Subagent mit einem kleineren Modell, schwierige bleiben im Dialog mit dir. |
 | 🔍 **Vor-Review durch einen zweiten Agenten** | Bevor du den Diff siehst, prüft ein eigener Agent ihn gegen die Ticket-Beschreibung. Mechanisch Eindeutiges behebt er in einem eigenen Commit, den Rest meldet er dir. |
 | ☀️ **Standup bei Sessionbeginn** | Ein Hook legt den Board-Stand automatisch in den Kontext. Claude weiß sofort, wo es weitergeht. |
@@ -146,19 +152,24 @@ Ablauf greift von selbst, auch in der nächsten Session.
 
 ```mermaid
 flowchart TD
-    A["Aufgabe / Design"] -->|/scraude| B["Tickets + Sprint-Vorschlag"]
-    B -->|"✋ du bestätigst"| C["Sprint aktiv"]
+    A["Aufgabe / Design"] -->|/scraude| B["Tickets mit ACs<br/>+ Sprint-Vorschlag"]
+    B -->|"✋ du bestätigst"| GK["Gatekeeper je Ticket:<br/>ACs, Regeln, Design, Modell"]
+    GK -->|"✋ du nimmst ab"| C["Sprint aktiv<br/>Branch sprint/S-xx"]
     C --> D["Ticket startet<br/>Branch feature/T-id-slug"]
     D --> E{"Komplexität?"}
     E -->|"sehr niedrig / niedrig"| F["ticket-implementer<br/>kleineres Modell"]
     E -->|"mittel / hoch / sehr hoch"| G["Hauptthread<br/>im Dialog mit dir"]
     F --> H["Vor-Review<br/>ticket-reviewer"]
     G --> H
-    H --> I["Review-Zusammenfassung + PR"]
-    I -->|"✋ du mergst"| J["post-merge-Hook:<br/>Ticket → done"]
+    H --> I["Review-Zusammenfassung + PR<br/>gegen sprint/S-xx"]
+    I --> T["AC-Abnahme<br/>ticket-tester"]
+    T -->|"Fehler, max. 3 Runden"| D
+    T -->|"grün"| J["Merge in sprint/S-xx<br/>post-merge-Hook: Ticket → done"]
     J -->|"nächstes Ticket"| D
-    J -->|"Sprint fertig"| K["/sprint-close<br/>Mini-Retro"]
-    K -->|/sprint-plan| C
+    J -->|"Sprint fertig"| R["✋ du testest den Sprint<br/>und gibst ihn frei"]
+    R --> M["sprint/S-xx → main"]
+    M --> K["/sprint-close<br/>Mini-Retro"]
+    K -->|/sprint-plan| GK
 ```
 
 ### Was automatisch läuft und was nicht
@@ -170,11 +181,17 @@ sichtbar** ist.
 | Läuft ohne Rückfrage | Braucht deine Bestätigung |
 |---|---|
 | Ticket starten, Branch anlegen | Ticket-Schnitt beim Intake |
-| Nebenthemen als Tickets erfassen | PR / MR erstellen |
-| Statuswechsel auf dem Board | Merge (macht Claude nie selbst) |
-| Vor-Review samt Korrektur-Commit | Sprint schließen |
-| Definition of Ready / Done prüfen | Scope aufteilen, Folge-Ticket abspalten |
-| Nach dem Merge mit dem nächsten Ticket weitermachen | Sprint-Lock brechen |
+| Nebenthemen als Tickets erfassen | Definition of Ready je Ticket abnehmen |
+| Statuswechsel auf dem Board | PR / MR erstellen |
+| Vor-Review samt Korrektur-Commit | Merge nach `main` (macht Claude nie selbst) |
+| AC-Abnahme durch den Test-Agenten | Release: `sprint/<n>` → `main` |
+| Definition of Ready / Done prüfen | Sprint schließen |
+| Sprint-Branch anlegen | Einen Beschluss im Wissensspeicher ändern |
+| Nach dem Merge mit dem nächsten Ticket weitermachen | Scope aufteilen, Sprint-Lock brechen |
+
+Der Merge in den **Sprint-Branch** ist der eine Punkt, an dem du wählen
+kannst: mit `config.autoMerge` darf Scraude ihn nach grüner AC-Abnahme
+selbst machen, Vorgabe ist aus. Nach `main` nie.
 
 ### Modellwahl nach Komplexität
 
@@ -210,6 +227,135 @@ prüfen kann:
 
 Er gibt **bewusst kein Urteil** ab: kein „sieht gut aus“, keine Freigabe.
 Sein Bericht soll deinen Review gezielter machen, nicht ersetzen.
+
+### Zwei Prüfer, zwei Blickwinkel
+
+Zum `ticket-reviewer` kommt der `ticket-tester`, und die Aufteilung ist
+nicht Redundanz:
+
+| | `ticket-reviewer` | `ticket-tester` |
+|---|---|---|
+| prüft | was im Code **steht** | was die Anwendung **tut** |
+| Grundlage | der Diff gegen die Ticket-Beschreibung | die Akzeptanzkriterien gegen die laufende Instanz |
+| darf ändern | mechanisch Eindeutiges, in eigenem Commit | nichts — er hat kein Edit-Werkzeug |
+| Ergebnis | Befunde, die deinen Review lenken | jedes Kriterium abgehakt oder mit Befund offen |
+
+Der Tester baut lokal, lässt die Testsuite laufen, stellt sich einen
+Datensatz her und prüft jedes Kriterium einzeln. Er bekommt Ticket, Code und
+Kriterien — **nicht** den Verlauf der Umsetzung und nicht die Begründungen.
+Wer eine Lösung gebaut hat, prüft sie gegen seine Absicht statt gegen die
+Anforderung; dieser Bestätigungsfehler ist der Grund für den zweiten Agenten.
+
+Findet er etwas, geht der Befund zurück in die Umsetzung — höchstens
+`config.maxTestLoops` Runden (Vorgabe 3), danach landet es bei dir. Was drei
+Runden nicht gefunden haben, findet die vierte auch nicht.
+
+### Der Wissensspeicher: Beschlüsse, die Sprints überleben
+
+Das größte Problem über Monate ist nicht Code, sondern Gedächtnis. Ein Chat
+ist nächste Woche weg, und der nächste trifft dieselbe Entscheidung neu —
+oft anders. Dann gibt es zwei Oranges, zwei Button-Radien und niemanden, der
+weiß, welcher der richtige war.
+
+In `.scraude/knowledge/` liegen deshalb die Beschlüsse als ADRs:
+
+| Datei | Wofür |
+|---|---|
+| `architecture.md` | Schichten, Grenzen, Technologie-Entscheidungen |
+| `business-rules.md` | fachliche Regeln, unabhängig von der Oberfläche |
+| `ui-states.md` | wie sich die Oberfläche in welchem Zustand verhält |
+
+Jeder Abschnitt ist ein Beschluss, kein Vorschlag:
+
+```markdown
+### Card-Zustände
+Gilt für: card, liste, border, zustand
+Beschlossen: 2026-11-20
+
+Eine Card in Zustand B hat keinen Border, sondern nur den Schatten.
+Grund: zwei Begrenzungen übereinander lesen sich als Fehler.
+```
+
+**Dieser Ordner wird versioniert** — anders als das Board. Das Board ändert
+sich bei jeder Aktion und bleibt lokal; ein Beschluss ändert sich selten und
+gehört in den Diff, weil man sehen soll, wer ihn geändert hat.
+
+Drei Dinge machen daraus mehr als einen Ordner mit Notizen:
+
+- **Veto-Pflicht.** Vor jeder Änderung wird nachgesehen
+  (`board-store.js knowledge <stichwort>`). Steht dort ein Beschluss, gilt
+  er — Abweichen ist eine Rückfrage an dich, nicht eine Entscheidung
+  unterwegs.
+- **Verweis statt Kopie.** Was ein Ticket betrifft, steht dort als `regeln`
+  (`["ui-states.md#card-zustaende"]`). Im Briefing und bei
+  `board-store.js ticket T-001` wird der Verweis zu Volltext aufgelöst: der
+  Umsetzer hat die Regel vor Augen, ohne zu suchen, und sie ist aktuell.
+  Eine ins Ticket kopierte Regel veraltet, sobald sie geschärft wird — und
+  dann liegt die falsche Fassung näher am Umsetzer.
+- **`null` ist nicht `[]`.** `regeln: null` heißt „noch nicht nachgesehen"
+  und macht das Ticket nicht-ready. `[]` heißt „nachgesehen, nichts
+  betroffen". Ohne diesen Unterschied ist „keine Regeln" von „nicht
+  geprüft" nicht zu unterscheiden — und genau so verschwinden Beschlüsse.
+
+Ein Beschluss, der nicht mehr gilt, wird nicht gelöscht, sondern im Titel
+als `(abgelöst von …)` markiert. Sonst fehlt in drei Monaten die
+Information, dass es einmal anders war.
+
+### Akzeptanzkriterien und der Gatekeeper
+
+Jedes Feature- und Bug-Ticket trägt testbare Akzeptanzkriterien im
+Given-When-Then-Format. Eine Zeile je Kriterium genügt, Scraude zerlegt sie:
+
+```bash
+node scripts/board-store.js create-ticket '{
+  "title": "Leere Liste zeigt Hinweis",
+  "acs": ["Gegeben eine leere Liste, wenn der Screen öffnet, dann steht dort der Hinweis statt einer Card"]
+}'
+```
+
+Vor dem Sprint geht `/sprint-plan` **jedes Ticket einzeln** mit dir durch —
+nicht als Sammelbestätigung über acht Tickets, die man durchwinkt. Ready ist
+ein Ticket erst, wenn:
+
+- die fachlichen Fragen und Edge Cases geklärt sind (Leer-, Lade-,
+  Fehlerzustand eingeschlossen),
+- testbare Akzeptanzkriterien dastehen,
+- die technischen Auswirkungen benannt sind,
+- der Wissensspeicher geprüft wurde (`regeln` gesetzt),
+- Komplexität und damit das Modell festgelegt sind,
+- und der Design-Bedarf entschieden ist.
+
+Das ist kein Formular, sondern die Bedingung für den Rest: **ab hier wird
+ohne Rückfragen gearbeitet.** Was hier offen bleibt, kommt mitten in der
+Umsetzung zurück, und dort kostet es das Dreifache. `start-ticket`
+verweigert deshalb, solange die Prüfung rot ist — `--trotzdem` gibt es, aber
+das ist deine Entscheidung.
+
+### Sprint-Branch, Auto-Merge und Release
+
+```
+main
+ └── sprint/S-01                  ← Ticket-PRs laufen hierhin
+      ├── feature/T-001-...
+      └── feature/T-002-...
+```
+
+Der Sprint-Branch ist ein zweiter Kontrollpunkt, und das ist sein ganzer
+Zweck. Vorher gab es genau eine Grenze — `main` —, und deshalb musste jeder
+einzelne PR von Hand durch. Jetzt liegt die Grenze eine Ebene höher: was
+innerhalb des Sprints passiert, ist umkehrbar (einen Branch wirft man weg),
+und was nach außen wirkt, passiert einmal pro Sprint, mit dir.
+
+Daraus folgt die einzige Lockerung am „Claude merged nie selbst": mit
+`config.autoMerge` darf ein Ticket-PR nach grüner AC-Abnahme in den
+Sprint-Branch gemergt werden — vorher auf `sprint/<n>` rebased und noch
+einmal getestet, weil zwei einzeln grüne Tickets zusammen nicht automatisch
+grün sind. Vorgabe ist aus. **Nach `main` wird nie automatisch gemergt.**
+
+Am Ende meldet Scraude Vollzug, **du testest den fertigen Sprint-Stand
+selbst**, und erst nach deiner Freigabe geht `sprint/<n>` nach `main`. Der
+post-merge-Hook hält das als Release fest; `/sprint-close` sagt dir, wenn
+ein Sprint geschlossen wird, dessen Arbeit noch nirgends angekommen ist.
 
 ### Mehrere Repos: frische Chats statt langer Verläufe
 
@@ -318,9 +464,14 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/board-store.js" <befehl>
 | Befehl | Zweck |
 |---|---|
 | `get-board` | das Board als JSON |
+| `ticket T-001` | ein Ticket mit Regeln im Volltext, ACs, Base-Branch, Testbefehl — die billige Alternative zu `get-board` |
 | `create-ticket '<json>'` · `create-tickets '<json-array>'` | Tickets anlegen; mehrere auf einmal lösen Abhängigkeiten untereinander auf |
 | `update-ticket T-001 '<json>'` | Felder ändern |
-| `check-ready T-001` | Definition of Ready, mechanischer Teil |
+| `check-ready T-001` · `ready T-001` | Definition of Ready prüfen bzw. abnehmen |
+| `check-done T-001` | Definition of Done und das Urteil über den Auto-Merge |
+| `ac T-001 [<nr> erfuellt\|offen [text]]` | Akzeptanzkriterien zeigen und abhaken |
+| `test-report T-001 gruen\|fehler [text]` | Prüflauf melden; zählt die Runden und sagt, wann eskaliert wird |
+| `knowledge [stichwort …]` | Beschlüsse im Wissensspeicher: Index oder Volltextsuche |
 | `impact` | wie viele Tickets hängen an jedem — die Zahl hinter der Spike-Priorität |
 | `model-for [T-001]` | Modell und Effort für dieses Ticket |
 | `next-ticket` · `start-ticket` · `resume-ticket` | nächstes unblockiertes Ticket, starten, fortsetzen |
@@ -357,7 +508,11 @@ bearbeiten statt ein Release abwarten.
 | `config.chat_sonnet_groessen` | `["XS","S"]` | bis zu welcher Größe `mittel` noch auf Sonnet läuft |
 | `config.koordinator_chat` | — | Session-ID, an die Repo-Chats melden |
 | `config.projektregeln` | `[]` | Zeilen aus CLAUDE.md, die in jedes Briefing gehören |
-| `config.design` | `{tool: null, …}` | Design-Tool, Datei, Seite, `fundament` (die festen Regeln) und `export_pfad`. Ohne `tool` kommt Design in Scraude nicht vor |
+| `config.sprintBranch` | `true` | Ticket-PRs laufen gegen `sprint/<n>` statt gegen `main` |
+| `config.autoMerge` | `false` | darf ein Ticket-PR nach grüner AC-Abnahme selbst in den Sprint-Branch gemergt werden? Nach `main` nie |
+| `config.maxTestLoops` | `3` | wie oft ein Ticket nach einem Fehlerbericht zurück in die Umsetzung geht, bevor eskaliert wird |
+| `config.testbefehl` | — | Befehl, der die Testsuite ausführt; pro Repo überschreibbar in `repos.<name>.testbefehl` |
+| `config.design` | `{tool: null, …}` | Design-Tool, Datei, Seite, `fundament` (die festen Regeln), `export_pfad` und `skill` (vor jeder Design-Arbeit geladen). Ohne `tool` kommt Design in Scraude nicht vor |
 
 ```bash
 node scripts/board-store.js config '{"maxParallelChats": 3}'
@@ -374,7 +529,13 @@ node scripts/board-store.js config '{"maxParallelChats": 3}'
   gehört nach vorn, und `board-store.js impact` rechnet das aus.
 - **Ein Ticket aktiv, Dringendes pausiert.** Ein Hotfix unterbricht nichts:
   Das laufende Ticket wird pausiert, Branch und Kontext bleiben erhalten.
-- **Definition of Ready / Done** als feste Checklisten statt Bauchgefühl.
+- **Definition of Ready / Done** als feste Checklisten statt Bauchgefühl —
+  und die Ready-Prüfung ist eine Startbedingung, nicht eine Empfehlung.
+- **„Fertig" ist nachprüfbar, nicht behauptet.** Akzeptanzkriterien im
+  Given-When-Then-Format, abgehakt gegen die laufende Anwendung von einem
+  Agenten, der den Verlauf der Umsetzung nicht gesehen hat.
+- **Beschlüsse werden nie stillschweigend überschrieben.** Was einmal
+  entschieden wurde, steht im Wissensspeicher und gilt, bis du es änderst.
 - **Mechanisches läuft über Skripte.** Status setzen, Board rendern,
   Blocker prüfen: Das erledigen deterministische Node-Skripte, keine
   Tokens. Claude wird nur dort eingesetzt, wo Urteilsvermögen gefragt ist.
@@ -392,6 +553,9 @@ Die vollständige Begründung jeder Entscheidung steht in
   Repo.
 - Sie ist **bewusst nicht versioniert**. `/board-init` trägt sie in die
   `.gitignore` ein, damit sie nicht in jedem PR und jedem Merge auftaucht.
+- Der Wissensspeicher `.scraude/knowledge/` ist das Gegenteil und **gehört
+  committet**: dort stehen Beschlüsse, und wer einen ändert, soll das im
+  Diff sehen. `SCRAUDE_KNOWLEDGE` überschreibt den Pfad.
 - Scraude spricht mit keinem Dienst. PRs laufen über deine vorhandene
   `gh`- bzw. `glab`-Anmeldung.
 - Mit der Umgebungsvariable `SCRAUDE_BOARD` lässt sich der Pfad
@@ -413,6 +577,18 @@ sobald du im Chat zustimmst.
 **Was passiert in Repos ohne Board?**
 Nichts. Die Hooks bleiben stumm, solange kein `.claude/board.json` existiert.
 
+**„Claude merged nie selbst" — und jetzt doch?**
+Nach `main` nie, und das ist der Punkt, an dem es darauf ankommt. Was
+hinzugekommen ist, ist der Merge in den **Sprint-Branch**: ein Branch, den
+man wegwerfen kann, und nur mit `config.autoMerge` (Vorgabe: aus). Der
+Kontrollpfad ist damit nicht gelockert, sondern verlegt — von jedem
+einzelnen PR auf die Sprint-Grenze, wo du den fertigen Stand testest.
+
+**Brauche ich Akzeptanzkriterien für jedes Ticket?**
+Für `feature` und `bug` ja, sonst lässt sich das Ticket nicht starten. Ein
+`spike` braucht keine (sein Ergebnis ist eine Erkenntnis, die sich vorher
+nicht als Kriterium formulieren lässt), ein `chore` in der Regel auch nicht.
+
 **Kann ich Scraude im Team nutzen?**
 Version 1 ist für Einzelentwickler gedacht, das Board ist lokaler
 Arbeitsstand. Über `SCRAUDE_BOARD` lässt sich ein gemeinsamer Pfad setzen;
@@ -430,9 +606,20 @@ ein Issue.
 - **Nach einem Plugin-Update** zeigt der `post-merge`-Hook noch auf den alten
   Plugin-Pfad. `/scraude:board-init` einmal erneut ausführen, dann stimmt es
   wieder. Der Hook meldet das selbst.
+- **Beim Umstieg auf 0.5.0** werden Tickets aus einem älteren Board nicht
+  blockiert, obwohl ihnen Akzeptanzkriterien fehlen — ein laufender Sprint,
+  der nach einem Update nicht mehr startet, wäre ein kaputtes Update.
+  `check-ready` listet unter `nachzutragen`, was fehlt. Nachtragen lohnt,
+  weil der Test-Agent sonst nichts hat, woran er abnehmen kann. Den
+  Sprint-Branch bekommt erst der nächste Sprint.
 - Der Hook erkennt Tickets am Branch-Namen `feature/T-<id>-…` im
   Merge-Commit. Bei **Squash- oder Rebase-Merges** ohne diesen Namen in der
-  Commit-Nachricht wird das Ticket nicht automatisch auf `done` gesetzt.
+  Commit-Nachricht wird das Ticket nicht automatisch auf `done` gesetzt. Für
+  den Release gilt dasselbe über `sprint/S-<nr>`.
+- Der Test-Agent prüft die Akzeptanzkriterien mit den Mitteln, die das
+  Projekt hergibt. Ohne Testsuite, Seed-Mechanismus oder E2E-Lauf bleibt
+  ihm nur der Build — dann meldet er das als Befund, statt eine Prüfung zu
+  behaupten, die er nicht machen konnte.
 
 ---
 

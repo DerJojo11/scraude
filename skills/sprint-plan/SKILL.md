@@ -35,7 +35,42 @@ allowed-tools:
    `sprint_id` und aktualisiert `aktueller_sprint` in einem Schritt. Läuft
    noch ein Sprint, verweigert das Skript — dann erst `/sprint-close`.
 
-7. **Mehrere Repos im Projekt?** Dann direkt im Anschluss die frischen
+   Das Skript nennt den **Sprint-Branch** (`sprint/S-xx`), solange
+   `config.sprintBranch` steht. Den jetzt anlegen:
+   `git checkout -b sprint/S-xx`. Von ihm zweigen die Ticket-Branches ab,
+   gegen ihn laufen die Ticket-PRs — nach `main` geht er erst nach der
+   Abnahme durch den User.
+
+7. **Gatekeeper-Phase: jedes Ticket einzeln durchgehen.** Das ist der Teil,
+   der den Rest trägt — ab hier arbeiten die Umsetzer ohne Rückfragen, und
+   das geht nur, wenn hier nichts offen geblieben ist. Je Ticket:
+
+   `node "${CLAUDE_PLUGIN_ROOT}/scripts/board-store.js" check-ready T-00x`
+
+   Der mechanische Teil kommt von dort (Beschreibung, Größe, A/K-Bewertung,
+   Akzeptanzkriterien, Wissensspeicher geprüft, Design abgestimmt, keine
+   offenen Blocker). Was bleibt, ist der inhaltliche Teil und gehört mit dem
+   User geklärt:
+
+   - Sind die **Akzeptanzkriterien** testbar formuliert, und decken sie die
+     Leer-, Lade- und Fehlerzustände ab — nicht nur den Gutfall?
+   - Sind die **fachlichen Fragen und Edge Cases** geklärt? Alles, was hier
+     offen bleibt, kommt in der Umsetzung als Rückfrage zurück.
+   - Stehen die **technischen Auswirkungen** in der Beschreibung (Datenbank,
+     API, betroffene Komponenten)?
+   - Ist der **Design-Bedarf** entschieden (ja/nein), und bei ja: ist der
+     Entwurf abgestimmt und sind neue UI-Zustände im Wissensspeicher?
+
+   Dann abnehmen: `board-store.js ready T-00x`. Das Skript verweigert, wenn
+   der mechanische Teil rot ist — nachschärfen, nicht übergehen. Ohne
+   Abnahme bleibt das Ticket startbar nur über `--trotzdem`, und das ist
+   eine Entscheidung des Users.
+
+   Nicht alle Tickets in einem Block abfragen. Eine Sammelbestätigung über
+   acht Tickets wird durchgewunken, und genau die Fragen, die hier billig
+   sind, tauchen dann mitten in der Umsetzung wieder auf.
+
+8. **Mehrere Repos im Projekt?** Dann direkt im Anschluss die frischen
    Repo-Chats starten — ohne weitere Rückfrage, der Ablauf steht im Skill
    board-management, Abschnitt „Koordinator und Repo-Chats":
    - `board-store.js chats` — wie viele Slots sind frei

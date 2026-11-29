@@ -52,14 +52,25 @@ function render() {
     const done = sprintTickets.filter(([, t]) => t.status === 'done').length;
 
     out += `\n## SPRINT ${sprintId} (${sprint.status}) — ${done}/${sprintTickets.length} fertig\n\n`;
+    if (sprint.sprint_branch) {
+      out += `Sprint-Branch: \`${sprint.sprint_branch}\`${
+        sprint.nach_main_gemergt_am ? ' — released' : ' — noch nicht in main'
+      }\n\n`;
+    }
     out += renderTable(
-      ['ID', 'Titel', 'Status', 'PR'],
-      sprintTickets.map(([id, t]) => [
-        id,
-        t.title,
-        t.status,
-        t.pr_url ? `[PR](${t.pr_url})` : '—'
-      ])
+      // Die AC-Spalte ist die einzige, die sagt, wie weit ein Ticket
+      // wirklich ist: "in_progress" sagt das nicht, "3/5 abgehakt" schon.
+      ['ID', 'Titel', 'Status', 'ACs', 'PR'],
+      sprintTickets.map(([id, t]) => {
+        const acs = t.acs || [];
+        return [
+          id,
+          t.title,
+          t.status,
+          acs.length ? `${acs.filter((a) => a.erfuellt).length}/${acs.length}` : '—',
+          t.pr_url ? `[PR](${t.pr_url})` : '—'
+        ];
+      })
     );
   } else {
     out += '\n_Kein aktiver Sprint._\n';

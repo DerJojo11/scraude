@@ -16,6 +16,13 @@ eingebaute `/init` (CLAUDE.md generieren).
 1. `node "${CLAUDE_PLUGIN_ROOT}/scripts/board-store.js" init`
    - Existiert `.claude/board.json` noch nicht: anlegen und kurz bestätigen.
    - Existiert sie bereits: das dem User mitteilen, nichts überschreiben.
+   - Zugleich entsteht `.scraude/knowledge/` mit `architecture.md`,
+     `business-rules.md` und `ui-states.md`. Vorhandene Dateien bleiben
+     unangetastet — darin stehen Beschlüsse.
+   - **Dieser Ordner wird versioniert**, anders als das Board: der User
+     soll ihn einmal committen. Das ist kein Detail, sondern der Zweck —
+     eine Entscheidung, die nur lokal liegt, überlebt den Rechnerwechsel
+     nicht und taucht in keinem PR auf.
    - Der Befehl trägt das Board zugleich in die `.gitignore` ein, falls es
      nicht ohnehin ignoriert wird, und sagt in der Ausgabe, was er getan hat.
      Das Board ist bewusst lokal (siehe README): es ändert sich bei fast
@@ -38,12 +45,33 @@ Danach prüfen und **als Bullet-Liste** (Kernprinzip 11) mitteilen:
   Kernprinzip 4)? Falls nicht: kurz erwähnen, dass Scraude auf lokalen Merge
   nach Chat-Freigabe zurückfällt.
 
+- **Testbefehl eintragen**, einmal: welcher Befehl führt die Suite aus?
+  Steht er im Board, muss ihn kein Unter-Chat erraten und kein Test-Agent
+  "irgendwas mit test" ausführen.
+
+  ```bash
+  node "${CLAUDE_PLUGIN_ROOT}/scripts/board-store.js" config '{"testbefehl":"npm test"}'
+  ```
+
+- **Die drei Schalter einmal erwähnen**, ohne sie zu empfehlen:
+  - `sprintBranch` (Standard an): Ticket-PRs laufen gegen `sprint/<n>`,
+    und nur der fertige Sprint geht nach `main`. Bei einem Projekt, in dem
+    ohnehin ein Ticket nach dem anderen läuft, darf das auch aus bleiben.
+  - `autoMerge` (Standard aus): darf ein Ticket-PR nach grüner AC-Abnahme
+    selbst in den Sprint-Branch gemergt werden? Nach `main` nie.
+  - `maxTestLoops` (Standard 3): wie oft ein Ticket nach einem
+    Fehlerbericht zurück in die Umsetzung geht, bevor eskaliert wird.
+
 - Hat das Projekt eine Oberfläche? Dann einmal anbieten, das Design-Fundament
   einzutragen — danach fragt Scraude nie wieder danach:
 
   ```bash
-  node "${CLAUDE_PLUGIN_ROOT}/scripts/board-store.js" config '{"design":{"tool":"penpot","datei":"<Link>","seite":"<Seite für Entwürfe>","fundament":["…"],"export_pfad":"docs/design/"}}'
+  node "${CLAUDE_PLUGIN_ROOT}/scripts/board-store.js" config '{"design":{"tool":"penpot","datei":"<Link>","seite":"<Seite für Entwürfe>","fundament":["…"],"export_pfad":"docs/design/","skill":"emil-design-eng"}}'
   ```
+
+  `skill` ist das Design-Skill, das vor jeder Design-Arbeit geladen wird.
+  Nur setzen, wenn es in diesem Setup wirklich vorhanden ist — ein Skill zu
+  verlangen, das es nicht gibt, bremst jeden Entwurf.
 
   `fundament` sind die Zeilen, an die sich jedes Ticket hält (Token-Set,
   Textstile, Komponenten). Will der User das nicht, bleibt `design.tool`

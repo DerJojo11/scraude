@@ -15,7 +15,8 @@ scraude/
 │   └── hooks.json           # trägt den Modus über die Session
 ├── agents/
 │   ├── ticket-implementer.md # setzt Tickets mit niedriger A/K um
-│   └── ticket-reviewer.md   # Vor-Review, kennt das Ticket
+│   ├── ticket-reviewer.md   # Vor-Review: was im Code steht
+│   └── ticket-tester.md     # AC-Abnahme: was die Anwendung tut
 ├── skills/
 │   ├── board-management/    # Hintergrundwissen, lädt automatisch
 │   ├── intake/              # /scraude — Aufgabe zerlegen + Sprint vorschlagen
@@ -74,10 +75,14 @@ node /pfad/zu/scraude/scripts/board-store.js
 
 Ohne Argument listet `board-store.js` alle Befehle auf. Jede
 Zustandsänderung am Board hat dort einen benannten Befehl (`init`,
-`create-ticket`, `create-tickets`, `update-ticket`, `check-ready`,
+`ticket`, `create-ticket`, `create-tickets`, `update-ticket`,
+`check-ready`, `ready`, `check-done`, `ac`, `test-report`, `knowledge`,
 `next-ticket`, `start-ticket`, `resume-ticket`, `review-ticket`,
 `finish-ticket`, `plan-sprint`, `close-sprint`, `retro`, `impact`,
 `model-for`).
+
+Mit `SCRAUDE_BOARD` und `SCRAUDE_KNOWLEDGE` lassen sich Board und
+Wissensspeicher auf einen Spielplatz umlenken, ohne ein Test-Repo anzulegen.
 
 ## Scraude als Modus
 
@@ -88,7 +93,22 @@ läuft. In Repos ohne Board schweigen beide.
 
 Der `post-merge`-Hook ist dagegen ein echter Git-Hook, kein
 Claude-Code-Hook: er feuert genau dann, wenn ein Merge stattgefunden hat —
-auch nach `git pull` einer auf der Plattform gemergten PR.
+auch nach `git pull` einer auf der Plattform gemergten PR. Er wertet zwei
+Stellen aus: ein Ticket-Merge in den Sprint-Branch setzt das Ticket auf
+`done`, ein Sprint-Merge nach `main` hält den Release fest.
+
+## Zwei Speicher mit entgegengesetzter Logik
+
+`board.json` ist flüchtiger Arbeitsstand und bleibt lokal (siehe unten).
+`.scraude/knowledge/` ist das Gegenteil: dort stehen Beschlüsse, die über
+Monate gelten, und sie **gehören versioniert**. Wer einen Beschluss ändert,
+ändert etwas Fachliches — das soll im Diff stehen.
+
+Der Parser für den Wissensspeicher (`knowledgeRules`) ist bewusst dumm: ein
+Beschluss ist ein `### `-Abschnitt, `Gilt für:` liefert die Stichwörter.
+Was er nicht versteht, landet im Volltext der Regel und ist damit nicht
+verloren, nur nicht durchsuchbar. Das Format muss von Hand schreibbar
+bleiben, sonst entstehen die Beschlüsse nicht.
 
 ## Speicherort von `board.json`
 

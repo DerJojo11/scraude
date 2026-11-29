@@ -1,7 +1,7 @@
 {
   "name": "scraude",
-  "version": "0.4.1",
-  "description": "Scrum-artiges Ticket-Board für Claude Code: Sprint-Lock, passiv/aktiv Ticket-Erkennung, Pause/Resume, Definition of Ready/Done, echte PR-Erstellung.",
+  "version": "0.5.0",
+  "description": "Autonomer Scrum-Ablauf für Claude Code: Wissensspeicher mit Veto-Pflicht, Akzeptanzkriterien und Gatekeeper, Sprint-Branch, isolierte Umsetzung und AC-Abnahme, echte PR-Erstellung.",
   "author": {
     "name": "Johannes Alecke",
     "url": "https://github.com/DerJojo11"

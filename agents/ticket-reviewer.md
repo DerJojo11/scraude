@@ -17,9 +17,19 @@ gegeben, nur weil es dasteht.
 
 ## Was du bekommst
 
-Ticket-ID, Titel, `beschreibung`, `typ`, `groesse`, `komplexitaet` und den
-Branch. Den Diff holst du dir selbst: `git diff main...HEAD` (bzw. gegen
-`master`).
+Ticket-ID, Titel, `beschreibung`, die Akzeptanzkriterien, die geltenden
+Projektbeschlüsse, `typ`, `groesse`, `komplexitaet`, den Branch und den
+**Base-Branch**. Den Diff holst du dir selbst: `git diff <base>...HEAD` —
+mit genau diesem Base-Branch, nicht pauschal gegen `main`. Läuft der Sprint
+über einen Sprint-Branch, zeigt der Diff gegen `main` fremde Tickets mit.
+
+Zwei Dinge gehören ausdrücklich in deine Prüfung:
+
+- **Decken Tests die Akzeptanzkriterien ab?** Ein Kriterium ohne Test ist
+  ein Befund, auch wenn der Code richtig aussieht.
+- **Wird ein Projektbeschluss faktisch aufgehoben?** Das ist kein Befund
+  zum Selbstbeheben, sondern einer zum Melden: solche Änderungen gehen über
+  den User, und zuerst in den Wissensspeicher.
 
 `komplexitaet` sagt dir, wie genau du hinsehen musst — nicht, wie viel Text
 dich erwartet. Bei `hoch`/`sehr_hoch` liegt der Fehler eher in der Logik als

@@ -47,10 +47,45 @@ function getMergedTicketId() {
   }
 }
 
+/**
+ * Sucht im letzten Merge-Commit einen Sprint-Branch — der Release-Merge
+ * `sprint/S-01` → main. Dasselbe Verfahren wie bei den Tickets, aus
+ * demselben Grund: die Namenskonvention gilt strikt.
+ */
+function getMergedSprintBranch() {
+  try {
+    const log = git('log -1 --merges --pretty=%B');
+    const match = log.match(/sprint\/(S-\d+)/);
+    return match ? match[1] : null;
+  } catch {
+    return null;
+  }
+}
+
 function run() {
   const branch = getCurrentBranch();
-  if (branch !== 'main' && branch !== 'master') return; // nur relevant auf main
   if (!store.boardExists()) return;
+
+  const board0 = store.readBoard();
+
+  /**
+   * Der Hook feuert an zwei Stellen, und die zweite ist neu: seit die
+   * Ticket-PRs gegen den Sprint-Branch laufen, passiert das "fertig" eines
+   * Tickets dort und nicht auf main. Auf main passiert dafür der Release.
+   */
+  const sprintBranches = Object.values(board0.sprints || {})
+    .map((s) => s.sprint_branch)
+    .filter(Boolean);
+  const aufMain = branch === 'main' || branch === 'master';
+  if (!aufMain && !sprintBranches.includes(branch)) return;
+
+  if (aufMain) {
+    const sprintId = getMergedSprintBranch();
+    if (sprintId && board0.sprints[sprintId] && !board0.sprints[sprintId].nach_main_gemergt_am) {
+      store.markReleased(board0, sprintId);
+      console.log(`✓ Sprint ${sprintId} released (Merge nach ${branch} erkannt)`);
+    }
+  }
 
   const ticketId = getMergedTicketId();
   if (!ticketId) return;
@@ -80,4 +115,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { run, getMergedTicketId };
+module.exports = { run, getMergedTicketId, getMergedSprintBranch };

@@ -50,7 +50,13 @@ function voll(board) {
   if (sprint) {
     const imSprint = sprint.tickets.filter((i) => board.tickets[i]);
     const fertig = imSprint.filter((i) => board.tickets[i].status === 'done').length;
-    zeilen.push(`Sprint ${sprintId}: ${fertig}/${imSprint.length} fertig.`);
+    zeilen.push(
+      `Sprint ${sprintId}: ${fertig}/${imSprint.length} fertig${
+        // Gegen den falschen Base-Branch: wer den Sprint-Branch nicht
+        // kennt, zweigt von main ab und merkt es erst im PR.
+        sprint.sprint_branch ? ` — PRs gegen ${sprint.sprint_branch}` : ''
+      }.`
+    );
   } else {
     const backlog = Object.values(board.tickets).filter((t) => t.status === 'backlog');
     zeilen.push(

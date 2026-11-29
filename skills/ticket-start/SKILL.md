@@ -7,6 +7,7 @@ allowed-tools:
   - Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/board-store.js *)
   - Bash(git checkout:*)
   - Bash(git status:*)
+  - Bash(git pull:*)
 ---
 
 Ticket-ID aus $ARGUMENTS. Ist sie leer, ermittelt
@@ -16,10 +17,21 @@ selbst durch das Board sortieren (Kernprinzip 6).
 
 **Definition of Ready zuerst** (Kernprinzip 10):
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/board-store.js" check-ready T-<id>`
-prüft den mechanischen Teil (Beschreibung vorhanden, Größe geschätzt, keine
-offenen Blocker). Den inhaltlichen Teil — ist die Beschreibung wirklich
-eigenständig verständlich? — beurteilst du selbst. Fehlt etwas: erst
-nachschärfen (ggf. mit dem User), nicht trotzdem starten.
+prüft den mechanischen Teil: Beschreibung vorhanden, Größe geschätzt,
+A/K-Bewertung gesetzt, Akzeptanzkriterien vorhanden, Wissensspeicher
+geprüft (`regeln` nicht `null`), Design abgestimmt, keine offenen Blocker.
+Den inhaltlichen Teil — ist die Beschreibung wirklich eigenständig
+verständlich, sind die Kriterien testbar? — beurteilst du selbst. Fehlt
+etwas: erst nachschärfen (ggf. mit dem User), nicht trotzdem starten.
+
+`start-ticket` verweigert von selbst, solange die Prüfung rot ist. Das ist
+kein Hindernis, das man umgeht: `--trotzdem` existiert, gehört aber dem
+User, nicht dem Ablauf. Will er bewusst daran vorbei, sagt er es.
+
+Steht in der Prüfung etwas unter **`nachzutragen`**, ist das ein Ticket aus
+einem Board von vor 0.5.0 — es hatte die Felder beim Anlegen noch nicht und
+wird deshalb nicht blockiert. Einmal nachtragen (ACs, Komplexität) und
+weitermachen; was fehlt, kostet sonst später den Test-Agenten.
 
 Meldet die Prüfung **"Design noch nicht abgestimmt"**, ist das kein Mangel
 am Ticket, sondern der nächste Schritt: Entwurf im Design-Tool anlegen, dem
@@ -33,15 +45,37 @@ Dann:
    Das erledigt in einem Schritt: laufendes Ticket auf `paused` setzen und
    in `pausierte_tickets` ablegen (Kernprinzip 7), Branch-Namen nach
    Konvention `feature/T-<id>-<slug>` bilden, Status auf `in_progress`,
-   `aktuelles_ticket` setzen. Das Skript gibt den Branch-Namen aus.
-2. Mit genau diesem Branch-Namen: `git checkout -b <branch>`
-   (existiert der Branch schon: `git checkout <branch>`).
+   `aktuelles_ticket` setzen. Das Skript gibt Branch-Namen **und
+   Base-Branch** aus — den Sprint-Branch, wenn es einen gibt, sonst den
+   Base-Branch des Repos.
+2. Mit genau diesen beiden Namen abzweigen (das Skript schreibt die Befehle
+   hin): erst auf den Base-Branch, dann `git checkout -b <branch>`
+   (existiert der Branch schon: `git checkout <branch>`). Den Base-Branch
+   nicht selbst wählen — zweigt der Branch von `main` ab und läuft der PR
+   später gegen den Sprint-Branch, enthält er fremde Commits und der Review
+   ist wertlos.
 
-3. `node "${CLAUDE_PLUGIN_ROOT}/scripts/board-store.js" model-for T-<id>`
-   entscheidet, wer umsetzt: bei `sehr_niedrig`/`niedrig` an
-   `scraude:ticket-implementer` mit dem empfohlenen Modell delegieren, sonst
-   im Hauptthread arbeiten. Details im Skill `board-management`.
+3. `node "${CLAUDE_PLUGIN_ROOT}/scripts/board-store.js" ticket T-<id>`
+   holt alles, was zum Umsetzen gebraucht wird, in einem Aufruf: Ticket,
+   Akzeptanzkriterien, die geltenden Beschlüsse aus dem Wissensspeicher im
+   Volltext, Base-Branch, Testbefehl und Modell-Empfehlung. Das ersetzt
+   `get-board` — dort stehen alle Tickets mit allen Beschreibungen, und wer
+   eines braucht, liest den Rest mit.
 
-Kurze Bestätigung als Bullet-Punkte (Kernprinzip 11): Branch, Ticket-Titel,
-ggf. welches Ticket pausiert wurde, wer umsetzt und mit welchem Modell,
-kurzer Hinweis zu Kernprinzip 2 (passiv/aktiv bei Nebenthemen).
+   Die Beschlüsse daraus **gelten**: Abweichen ist eine Rückfrage, keine
+   Entscheidung unterwegs (Veto-Pflicht, siehe `board-management`).
+
+4. Wer umsetzt, sagt `modell` aus derselben Ausgabe: bei
+   `sehr_niedrig`/`niedrig` an `scraude:ticket-implementer` mit dem
+   empfohlenen Modell delegieren, sonst im Hauptthread arbeiten. Details im
+   Skill `board-management`.
+
+5. **Tests gehören zum Ticket**, nicht zu einem späteren Aufräumen: Unit-
+   und Integrationstests, die die Akzeptanzkriterien abdecken. Der
+   Testbefehl steht in der Ausgabe von `ticket`; fehlt er, einmal in
+   `config.testbefehl` eintragen statt ihn jedes Mal zu erraten.
+
+Kurze Bestätigung als Bullet-Punkte (Kernprinzip 11): Branch und Base,
+Ticket-Titel, die Akzeptanzkriterien, ggf. welches Ticket pausiert wurde,
+wer umsetzt und mit welchem Modell, kurzer Hinweis zu Kernprinzip 2
+(passiv/aktiv bei Nebenthemen).

@@ -10,8 +10,11 @@ allowed-tools:
   - Bash(git status:*)
   - Bash(gh pr create:*)
   - Bash(glab mr create:*)
+  - Bash(gh pr merge:*)
   - Bash(git add:*)
   - Bash(git commit:*)
+  - Bash(git rebase:*)
+  - Bash(git fetch:*)
 ---
 
 Ticket-ID aus $ARGUMENTS, sonst `aktuelles_ticket` aus dem Board.
@@ -19,8 +22,11 @@ Ticket-ID aus $ARGUMENTS, sonst `aktuelles_ticket` aus dem Board.
 ## 1. Vor-Review durch den ticket-reviewer — immer, ohne Rückfrage
 
 Alle Änderungen committen, dann den Agenten `scraude:ticket-reviewer`
-beauftragen. Ihm übergeben: Ticket-ID, Titel, `beschreibung`, `typ`,
-`groesse`, `komplexitaet`, Branch. Den Diff holt er sich selbst.
+beauftragen. Ihm übergeben, was `board-store.js ticket T-<id>` ausgibt:
+Ticket-ID, Titel, `beschreibung`, Akzeptanzkriterien, die geltenden
+Beschlüsse im Volltext, `typ`, `groesse`, `komplexitaet`, Branch **und
+Base-Branch**. Den Diff holt er sich selbst — gegen den Base-Branch, nicht
+gegen `main`.
 
 Mit welchem Modell er läuft, sagt dir das Board:
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/board-store.js" model-for T-<id>` —
@@ -54,7 +60,23 @@ Zusammenfassung, statt dass ihr das unter euch ausmacht.
 
 ## 2. Definition of Done prüfen (Kernprinzip 10)
 
+Den mechanischen Teil sagt das Skript:
+`node "${CLAUDE_PLUGIN_ROOT}/scripts/board-store.js" check-done T-<id>` —
+alle Akzeptanzkriterien abgehakt, grüner Prüflauf gemeldet, Design
+abgestimmt. Abgehakt werden die Kriterien vom Test-Agenten (Abschnitt 5),
+nicht hier und nicht aus der eigenen Überzeugung heraus.
+
+Dazu, und das beurteilst du selbst:
+
 - Keine offenen TODO-Kommentare mehr im Diff
+- **Tests zu jedem Akzeptanzkriterium**: Unit- und Integrationstests, die es
+  abdecken. Ein Ticket, das funktioniert, aber seine Kriterien nicht
+  testbar festhält, ist nicht fertig — beim nächsten Umbau fällt es
+  stillschweigend wieder um.
+- Wurde ein Beschluss aus dem Wissensspeicher berührt? Steht er noch, oder
+  wurde er unterwegs faktisch geändert? Im zweiten Fall: **nicht im PR
+  erklären**, sondern mit dem User klären und, wenn er bleibt, zuerst in
+  `.scraude/knowledge/` ändern.
 - Diff passt zur geschätzten `groesse` (Kernprinzip 8). Ist er erkennbar
   größer: melden und ein Folge-Ticket vorschlagen, statt alles in einen PR
   zu packen.
@@ -81,12 +103,41 @@ Absatz, und *bevor* der User vor den Diff gesetzt wird:
 Review passiert auf der Plattform, nicht im Chat:
 1. `git push -u origin <branch>`
 2. `gh pr create` bzw. `glab mr create` mit der Review-Zusammenfassung als
-   PR-Body. Erst den User fragen, bevor der PR tatsächlich erstellt wird —
-   ein PR ist nach außen sichtbar.
+   PR-Body, **gegen den Base-Branch aus `board-store.js ticket T-<id>`** —
+   das ist der Sprint-Branch, wenn es einen gibt (`gh pr create --base
+   sprint/S-xx`), sonst der Base-Branch des Repos. Nicht gegen `main`
+   defaulten; ein PR gegen den falschen Branch zeigt fremde Commits.
+   Erst den User fragen, bevor der PR tatsächlich erstellt wird — ein PR ist
+   nach außen sichtbar.
 3. `node "${CLAUDE_PLUGIN_ROOT}/scripts/board-store.js" review-ticket T-<id> "<pr-url>"`
 
 Ist weder `gh` noch `glab` verfügbar: `review-ticket` ohne URL aufrufen,
 `pr_url` bleibt `null`, Fallback ist der lokale Merge nach Chat-Freigabe.
 
-Nicht selbst mergen. Sobald der PR gemerged und `main` gepullt ist, setzt der
-post-merge-Hook das Ticket automatisch auf `done`.
+## 5. AC-Abnahme durch den Test-Agenten — immer, ohne Rückfrage
+
+Für jeden PR einen frischen `scraude:ticket-tester` beauftragen. Er bekommt
+Ticket-ID, Titel, `beschreibung`, die **Akzeptanzkriterien**, Branch,
+Base-Branch und Testbefehl — **nicht** deinen Denkprozess und nicht, wie du
+die Lösung begründest. Das ist der Punkt: er soll prüfen, was die Anwendung
+tut, nicht nachvollziehen, was du gemeint hast.
+
+Modell wie beim Reviewer über `model-for T-<id>`.
+
+Er baut lokal, lässt die Suite laufen, prüft jedes Kriterium gegen die
+laufende Instanz und hakt es im Board ab (`ac`, `test-report`). Was er
+zurückgibt:
+
+- **Grün**: `check-done T-<id>` prüfen. Steht dort
+  `auto_merge.erlaubt: true` (nur mit `config.autoMerge` und nur in den
+  Sprint-Branch), vorher auf `sprint/<n>` rebasen, Tests noch einmal laufen
+  lassen, dann mergen. Sonst bleibt der Merge beim User — der Grund steht
+  in `auto_merge.grund`.
+- **Fehler**: der Befund geht zurück in die Umsetzung, nicht an den User.
+  `test-report` zählt die Runden und sagt, wann Schluss ist
+  (`config.maxTestLoops`, Standard 3). Nach der dritten Runde wird
+  eskaliert statt weitergeschliffen.
+
+Nie nach `main` mergen und keinen Merge dorthin anstoßen (Kernprinzip 4).
+Sobald der PR gemerged ist, setzt der post-merge-Hook das Ticket auf `done` —
+auch beim Merge in den Sprint-Branch.

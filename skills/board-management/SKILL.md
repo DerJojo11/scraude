@@ -1,6 +1,6 @@
 ---
 name: board-management
-description: Der Scraude-Ablauf — wie Nebenthemen zu Tickets werden, was ohne Rückfrage läuft und was eine Bestätigung braucht, wie Scope im Blick bleibt. IMMER laden, sobald ein .claude/board.json im Repo existiert, eine [Scraude]-Zeile im Kontext auftaucht oder an einem Ticket gearbeitet wird. Scraude ist ein Modus: existiert das Board, gilt der Ablauf, ohne dass der User Commands tippt.
+description: Der Scraude-Ablauf — der Wissensspeicher und die Veto-Pflicht, wie Nebenthemen zu Tickets werden, Akzeptanzkriterien und Prüfkette, Sprint-Branch und Auto-Merge, was ohne Rückfrage läuft und was eine Bestätigung braucht. IMMER laden, sobald ein .claude/board.json oder ein .scraude/knowledge/ im Repo existiert, eine [Scraude]-Zeile im Kontext auftaucht oder an einem Ticket gearbeitet wird. Scraude ist ein Modus: existiert das Board, gilt der Ablauf, ohne dass der User Commands tippt.
 user-invocable: false
 allowed-tools:
   - Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/board-store.js *)
@@ -25,6 +25,58 @@ in den Kontext (`[Scraude] …`). Diese Zeilen sind Tatsachen über das Board,
 keine Aufforderung an den User — nicht zurückfragen, ob der Ablauf gelten
 soll, sondern ihn anwenden.
 
+## Der Wissensspeicher und die Veto-Pflicht
+
+In `.scraude/knowledge/` stehen die Beschlüsse, die über Monate gelten:
+`architecture.md`, `business-rules.md`, `ui-states.md`. Jeder Abschnitt
+(`### …`) ist ein Beschluss, kein Vorschlag.
+
+Dieser Speicher ist das Gegenteil des Boards: **er wird versioniert**. Das
+Board ändert sich bei jeder Aktion und bleibt lokal; ein Beschluss ändert
+sich selten und gehört in den Diff, weil man sehen soll, wer ihn geändert
+hat.
+
+**Die Veto-Pflicht.** Bevor eine Änderung vorgeschlagen oder umgesetzt wird,
+wird nachgesehen:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/board-store.js" knowledge <stichwort …>
+```
+
+Steht dort ein Beschluss, der die Sache betrifft, **gilt er**. Er wird nicht
+stillschweigend überschrieben, auch nicht "weil es so besser aussieht" und
+auch nicht, weil er beim Bauen unbequem ist. Abweichen ist eine Rückfrage an
+den User, und was sich ändert, ändert sich **zuerst im Wissensspeicher**.
+
+Der Grund ist Amnesie, nicht Ordnungsliebe: ein Chat ist nächste Woche weg,
+der nächste trifft dieselbe Entscheidung neu — oft anders. Dann gibt es zwei
+Oranges, zwei Button-Radien und niemanden, der weiß, welcher der richtige
+war. Ein Beschluss, der nicht mehr gilt, wird nicht gelöscht, sondern im
+Titel als `(abgelöst von …)` markiert; sonst fehlt in drei Monaten die
+Information, dass es einmal anders war.
+
+**Regeln hängen am Ticket, nicht im Chatverlauf.** Was ein Ticket betrifft,
+steht dort als `regeln`:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/board-store.js" update-ticket T-001 \
+  '{"regeln":["ui-states.md#card-zustaende"]}'
+```
+
+Verwiesen, nicht kopiert — eine Kopie im Ticket veraltet, sobald die Regel
+geschärft wird, und dann liegt die falsche Fassung näher am Umsetzer. Im
+Briefing und bei `ticket T-001` wird der Verweis zu Volltext aufgelöst, der
+Umsetzer hat die Regel also genauso vor Augen, nur aktuell.
+
+`regeln: null` heißt "noch nicht nachgesehen" und ist ein Mangel in der
+Definition of Ready. `[]` heißt "nachgesehen, nichts betroffen". Der
+Unterschied ist der ganze Punkt: ohne ihn ist "keine Regeln" von "nicht
+geprüft" nicht zu unterscheiden — und genau so verschwinden Beschlüsse.
+
+**Neue Grundsatzentscheidungen wandern sofort hinein**, in der Planung wie im
+Design, nicht erst am Sprintende. Eine Entscheidung, die nur im Chat steht,
+ist keine.
+
 ### Läuft ohne Rückfrage
 
 Alles Mechanische und alles lokal Umkehrbare:
@@ -43,7 +95,12 @@ Alles Mechanische und alles lokal Umkehrbare:
 - **Statusübergänge und Board-Schreibvorgänge** über die Skripte.
 - **Vor-Review** durch `ticket-reviewer` bei jedem Ticket, samt dessen
   eigenen Korrektur-Commit.
+- **AC-Abnahme** durch `ticket-tester` bei jedem PR, samt Abhaken der
+  Kriterien im Board.
+- **Sprint-Branch anlegen** nach `plan-sprint` — auch nur ein Branch.
 - **Definition of Ready / Done** prüfen.
+- **Nachsehen im Wissensspeicher** — kostet nichts und verhindert das
+  teuerste Missverständnis.
 
 ### Braucht weiterhin eine Bestätigung
 
@@ -52,9 +109,14 @@ Was nach außen wirkt oder schwer zurückzuholen ist:
 - **Der Zuschnitt beim Intake** — einmal, und das ist die Bestätigung, auf
   die es ankommt. Danach steht die Planung.
 - **PR/MR erstellen**: nach außen sichtbar.
-- **Merge**: nie selbst, nie anstoßen (Kernprinzip 4). Der Kontrollpfad ist
-  unberührt — genau deshalb darf alles davor automatisch laufen.
+- **Merge nach `main`**: nie selbst, nie anstoßen (Kernprinzip 4). Das ist
+  der Kontrollpunkt, und er bleibt unberührt — genau deshalb darf innerhalb
+  des Sprints viel automatisch laufen. Für den Sprint-Branch gilt eine
+  Ausnahme, die der User selbst einschaltet (siehe unten).
+- **Einen Beschluss im Wissensspeicher ändern oder ablösen.**
 - **Sprint schließen**, besonders mit offenen Tickets.
+- **Release**: `sprint/<n>` nach `main`. Der User testet den fertigen
+  Sprint-Stand selbst und gibt ihn frei.
 - **Scope aufteilen**: ein Folge-Ticket abspalten ändert die Planung, das ist
   eine Entscheidung des Users.
 - **Sprint-Lock brechen**: nie eigenmächtig.
@@ -101,6 +163,94 @@ Falschbewertung, die früh auffällt — genau der Zweck. Dann:
 
 Nie: den Implementer mit einem größeren Modell erneut beauftragen. War ein
 Ticket zu schwer für die Delegation, ist es zu schwer für die Delegation.
+
+## Der Sprint-Branch — und warum es ihn gibt
+
+Solange `config.sprintBranch` steht (Standard), legt `plan-sprint` einen
+`sprint/<sprint-id>` an. Die Ticket-Branches zweigen von ihm ab, die
+Ticket-PRs laufen **gegen ihn**, und erst der fertige Sprint geht nach
+`main`.
+
+Der Gewinn ist nicht Ordnung, sondern ein zweiter Kontrollpunkt. Vorher gab
+es genau eine Grenze — `main` —, und deshalb musste jeder einzelne PR von
+Hand durch. Mit dem Sprint-Branch liegt die Grenze eine Ebene höher: was
+innerhalb des Sprints passiert, ist umkehrbar (ein Branch wegwerfen), und
+was nach außen wirkt, passiert einmal pro Sprint und mit dem User.
+
+Welcher Branch für ein Ticket gilt, sagt das Skript — nicht selbst ableiten:
+`start-ticket` gibt `base` aus, `ticket T-<id>` ebenfalls. Der PR wird gegen
+genau diesen Branch erstellt. Wird gegen `main` abgezweigt und gegen den
+Sprint-Branch gemergt, enthält der PR fremde Commits und der Review ist
+wertlos.
+
+Der post-merge-Hook kennt beide Stellen: einen Ticket-Merge in den
+Sprint-Branch setzt er auf `done`, einen Sprint-Merge nach `main` hält er
+als Release fest.
+
+### Auto-Merge in den Sprint-Branch
+
+Steht `config.autoMerge` (Standard: aus), darf ein Ticket-PR nach grüner
+AC-Abnahme ohne Rückfrage in den Sprint-Branch gemergt werden. Ob das im
+Einzelfall erlaubt ist, entscheidet **nicht** die Einschätzung des Moments,
+sondern:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/board-store.js" check-done T-<id>
+```
+
+Dessen `auto_merge.erlaubt` ist die Antwort, und `auto_merge.grund` sagt bei
+einem Nein, woran es liegt. Vor dem Merge den Branch auf den aktuellen Stand
+von `sprint/<n>` rebasen und die Tests noch einmal laufen lassen — zwei
+parallele Tickets, die einzeln grün waren, sind zusammen nicht automatisch
+grün.
+
+**Nach `main` wird nie automatisch gemergt**, auch mit `autoMerge` nicht.
+Kernprinzip 4 ist damit nicht gestrichen, sondern präzisiert: der
+Kontrollpfad liegt an der Sprint-Grenze, nicht an jedem einzelnen PR.
+
+## Akzeptanzkriterien und die Prüfkette
+
+**Jedes Feature- und Bug-Ticket trägt testbare Akzeptanzkriterien** im
+Given-When-Then-Format (`acs`). Ohne sie ist das Ticket nicht ready —
+`check-ready` meldet das, und `start-ticket` verweigert. Das ist die
+Bedingung, unter der ein Umsetzer ohne Rückfragen arbeiten darf: alles
+Fachliche wurde vorher geklärt. Ein Spike braucht keine (sein Ergebnis ist
+eine Erkenntnis), ein Chore in der Regel auch nicht.
+
+**Test-Pflicht.** Jedes Ticket bringt Unit- und Integrationstests mit, die
+seine Akzeptanzkriterien abdecken. Ein Ticket ohne Tests zu den Kriterien
+ist nicht fertig, auch wenn es funktioniert. Welcher Befehl die Suite
+ausführt, steht in `config.testbefehl` bzw. `repos.<name>.testbefehl` — nicht
+raten, und wenn er fehlt, einmal eintragen.
+
+**Zwei Prüfer mit verschiedenen Augen**, und das ist Absicht:
+
+- `ticket-reviewer` liest den **Diff** gegen die Beschreibung. Er sieht, was
+  im Code steht.
+- `ticket-tester` baut die Anwendung, lässt die Suite laufen und prüft jedes
+  **Akzeptanzkriterium gegen die laufende Instanz**. Er sieht, was die
+  Anwendung tut. Er bekommt Ticket, ACs und Code — **nicht** den
+  Denkprozess des Umsetzers, weil er sonst dessen blinde Flecken erbt.
+
+Beide in einem frischen Unter-Chat, beide ohne Rückfrage. Das Abhaken
+passiert im Board, nicht in der Antwort:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/board-store.js" ac T-<id> 2 erfuellt
+node "${CLAUDE_PLUGIN_ROOT}/scripts/board-store.js" test-report T-<id> gruen
+```
+
+### Die Fehlerschleife hat ein Ende
+
+`test-report … fehler "<Befund>"` zählt die Runden selbst und sagt, was
+folgt: `nachbessern` (Fehlerbericht zurück in die Umsetzung) oder
+`eskalieren`. Bei `config.maxTestLoops` (Standard 3) ist Schluss — dann geht
+es an den User, nicht in eine vierte Runde. Was drei Runden nicht gefunden
+haben, findet die vierte erfahrungsgemäß auch nicht; sie kostet nur.
+
+Zurück in die Umsetzung geht **der Befund**, nicht die Aufforderung, es
+nochmal zu versuchen: welches AC, welche Eingabe, welches Ergebnis statt
+welchem.
 
 ## Koordinator und Repo-Chats
 
@@ -249,6 +399,12 @@ zweites Orange und ein zweiter Button-Radius entstehen in fünf Minuten und
 sind danach in jedem Screen, und niemand weiß mehr, welcher der richtige
 war.
 
+**Erst das Design-Skill laden, dann entwerfen.** Steht
+`config.design.skill` (z. B. `emil-design-eng`), wird es vor jeder
+Design-Arbeit geladen — ohne Ausnahme und ohne Abwägung, ob es "diesmal
+nötig" ist. Ein Entwurf, der nebenbei entsteht, ist genau der, der danach
+in jedem Screen steht. Steht dort nichts, entfällt der Punkt.
+
 **Ein Spickzettel im Projekt statt Doku bei jedem Aufruf.** Wird das
 Design-Tool über einen MCP bedient, kostet dessen Einführungstext leicht
 mehrere Tausend Token — pro Chat, jedes Mal, und der größte Teil davon
@@ -292,7 +448,13 @@ Was dazu passiert:
 3. Was er dazu sagt, gehört als Kommentar an die Stelle im Board, auf die es
    sich bezieht, nicht in den Chatverlauf. Der Chat ist nächste Woche weg,
    das Board nicht.
-4. Steht der Entwurf:
+4. **Neue UI-Zustände gehören in den Wissensspeicher**, bevor das Ticket
+   freigegeben wird: ein neuer Zustand, ein neues Verhalten, eine
+   Festlegung zu Leer-, Lade- oder Fehlerzustand wird als Abschnitt in
+   `.scraude/knowledge/ui-states.md` angehängt und im Ticket als `regeln`
+   verwiesen. Sonst steht die Festlegung nur im Entwurf, und der nächste
+   Screen erfindet sie neu.
+5. Steht der Entwurf:
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/board-store.js" update-ticket T-00x \
@@ -379,9 +541,11 @@ zuerst.
    einfach weitermachen. Der Kontrollpfad (User prüft und merged) funktioniert
    nur bei überschaubaren PRs.
 
-7. **Definition of Ready / Done** (Kernprinzip 10): vor `/ticket-start` bzw.
-   vor `/ticket-review` prüfen, nicht überspringen. Den mechanischen Teil
-   erledigt `board-store.js check-ready`.
+7. **Definition of Ready / Done** (Kernprinzip 10): `check-ready` vor dem
+   Start, `check-done` vor der Abnahme. Die Ready-Prüfung ist keine
+   Empfehlung mehr: `start-ticket` verweigert, solange sie rot ist.
+   `--trotzdem` gibt es, aber das ist eine Entscheidung des Users, kein
+   Ausweg für einen übersehenen Schritt.
 
 8. **Review-Zusammenfassung statt rohem Diff** (Kernprinzip 8): vor jeder
    Review-Anfrage kurz zusammenfassen, was geändert wurde, warum, und worauf
@@ -392,9 +556,15 @@ zuerst.
    Fließtext-Absatz. Reine Erklärungen ohne Handlungsbezug dürfen Fließtext
    sein.
 
-10. **Nie selbst mergen** (Kernprinzip 4). Die Freigabe passiert über den
-    PR/MR auf der Plattform. Nach dem Merge setzt der post-merge-Git-Hook das
-    Ticket automatisch auf `done`.
+10. **Nie nach `main` mergen** (Kernprinzip 4). Die Freigabe passiert über
+    den PR/MR auf der Plattform, und der Release des Sprints über den User.
+    Innerhalb des Sprints darf der Merge in `sprint/<n>` automatisch laufen,
+    wenn `config.autoMerge` steht und `check-done` grün ist — mehr nicht.
+    Nach jedem Merge setzt der post-merge-Git-Hook das Ticket auf `done`.
+
+11. **Nichts aus dem Wissensspeicher stillschweigend überschreiben** —
+    siehe Veto-Pflicht oben. Von allen Regeln hier ist das die, deren
+    Verletzung am spätesten auffällt und am teuersten ist.
 
 ## Werkzeuge
 
@@ -405,5 +575,16 @@ Nachdenken oder Ad-hoc-`node -e`-Aufrufe (Kernprinzip 6):
   Zustandsänderung am Board hat dort einen benannten Befehl. Ohne Argument
   aufgerufen listet es alle verfügbaren Befehle auf.
 - `node "${CLAUDE_PLUGIN_ROOT}/scripts/board-render.js"` — Markdown-Ansicht.
+
+Die Befehle, die für den Ablauf hier den Unterschied machen:
+
+| Befehl | wofür |
+|---|---|
+| `ticket T-001` | ein Ticket mit Regeln im Volltext, ACs, Base-Branch, Testbefehl — die billige Alternative zu `get-board` |
+| `knowledge [stichwort …]` | Veto-Prüfung vor jeder Änderung |
+| `ready T-001` | Definition of Ready mit dem User abgenommen (Gatekeeper) |
+| `check-done T-001` | Definition of Done **und** das Urteil über den Auto-Merge |
+| `ac T-001 [<nr> erfuellt\|offen]` | Akzeptanzkriterien zeigen und abhaken |
+| `test-report T-001 gruen\|fehler` | Prüflauf melden, Runden zählen, Eskalation ansagen |
 
 Priorität: **kleinere Zahl = höher**, Default 3.

@@ -53,6 +53,34 @@ Commands (Kernprinzip 6). Für jedes Ticket:
   fremder Code erst verstanden werden? Gibt es Nebenläufigkeit, Zustand
   über Grenzen hinweg, Sicherheits- oder Datenverlustrisiko? Ist der
   richtige Weg von vornherein klar, oder muss man ihn suchen?
+- `acs` — testbare Akzeptanzkriterien im Given-When-Then-Format, für jedes
+  `feature`- und `bug`-Ticket. Ohne sie ist das Ticket nicht ready und
+  lässt sich nicht starten. Sie sind der Grund, aus dem der Umsetzer später
+  ohne Rückfragen arbeiten darf: was hier nicht geklärt ist, wird es in der
+  Umsetzung geklärt, und dort kostet es das Dreifache.
+
+  Die Leer-, Lade- und Fehlerzustände gehören dazu, nicht nur der
+  Gutfall — das ist die Stelle, an der sie sonst durchfallen. Eine Zeile je
+  Kriterium genügt, das Skript zerlegt sie:
+
+  ```json
+  { "acs": ["Gegeben eine leere Liste, wenn der Screen öffnet, dann steht dort der Hinweis statt einer Card"] }
+  ```
+
+- `regeln` — **immer setzen**, auch wenn es `[]` ist. Vorher im
+  Wissensspeicher nachsehen:
+
+  ```bash
+  node "${CLAUDE_PLUGIN_ROOT}/scripts/board-store.js" knowledge <stichwort …>
+  ```
+
+  Betrifft ein Beschluss das Ticket, kommt sein Verweis hier hinein
+  (`["ui-states.md#card-zustaende"]`) — verwiesen, nicht kopiert. `[]` heißt
+  "nachgesehen, nichts betroffen"; `null` (also weggelassen) heißt "nicht
+  nachgesehen" und macht das Ticket nicht-ready. Fällt beim Zerlegen eine
+  neue Grundsatzentscheidung, wird sie **jetzt** in den Wissensspeicher
+  geschrieben, nicht später.
+
 - `design: true`, wenn `config.design.tool` gesetzt ist und das Ticket etwas
   ändert, das ein Nutzer sieht. Solche Tickets lassen sich erst starten,
   wenn der Entwurf im Design-Board abgestimmt ist — das ist gewollt und
@@ -101,7 +129,11 @@ nach Lesbarkeit sortiert sein.
 **Als Bullet-Liste** (Kernprinzip 11), Ticket-Vorschlag und Sprint-Vorschlag
 zusammen in einer Ausgabe:
 
-- pro Ticket: Titel, Typ, Größe, Priorität, wovon es abhängt
+- pro Ticket: Titel, Typ, Größe, Priorität, wovon es abhängt, und die
+  Akzeptanzkriterien — die sind der Teil, bei dem ein Missverständnis
+  auffällt, solange es noch nichts gekostet hat
+- welche Beschlüsse aus dem Wissensspeicher betroffen sind, und ob eine
+  neue Grundsatzentscheidung dazugekommen ist
 - wo Priorität und Impact-Zahl auseinanderliefen und warum du so entschieden
   hast — das ist die Stelle, an der ein Planungsfehler auffällt, solange er
   noch nichts gekostet hat
@@ -135,5 +167,14 @@ beides zeigt. Der User bestätigt, ändert oder streicht.
    werden nur beim *Starten* übersprungen, nicht bei der Planung. Ist der
    Blocker gemerged, wird das nächste automatisch startbar.
 
-3. Kurz bestätigen: wie viele Tickets, welcher Sprint, welches Ticket als
+   Das Skript gibt den Sprint-Branch aus (`sprint/S-xx`), solange
+   `config.sprintBranch` steht. Den **jetzt anlegen** — die Ticket-Branches
+   zweigen von ihm ab.
+
+3. Je Sprint-Ticket die Definition of Ready abnehmen:
+   `board-store.js ready T-00x`. Verweigert das Skript, fehlt etwas —
+   nachschärfen, nicht übergehen. Ein nicht abgenommenes Ticket lässt sich
+   nicht starten.
+
+4. Kurz bestätigen: wie viele Tickets, welcher Sprint, welches Ticket als
    Nächstes dran ist. Hinweis auf `/scraude:ticket-start`.

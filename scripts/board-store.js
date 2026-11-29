@@ -48,6 +48,56 @@ const BOARD_PATH = process.env.SCRAUDE_BOARD
   : path.join(process.cwd(), '.claude', 'board.json');
 
 /**
+ * Der Wissensspeicher — und zwar genau umgekehrt zum Board: **versioniert**.
+ *
+ * Das Board ist flüchtiger Zustand, der Wissensspeicher ist das Gegenteil.
+ * Hier stehen die Beschlüsse, die über Monate gelten ("Card in Zustand B hat
+ * keinen Border", "Beträge kommen immer in Cent aus der API"). Die gehören
+ * in den Diff, in den PR und in die Historie — wer sie ändert, ändert etwas
+ * Fachliches, und das soll man sehen.
+ *
+ * Der Grund für diesen Speicher ist nicht Ordnungsliebe, sondern Amnesie:
+ * ein Chat ist nächste Woche weg, und der nächste trifft dieselbe
+ * Entscheidung neu — oft anders. Dann gibt es zwei Oranges, zwei
+ * Button-Radien und keinen, der weiß, welcher der richtige war.
+ */
+const KNOWLEDGE_DIR = process.env.SCRAUDE_KNOWLEDGE
+  ? path.resolve(process.env.SCRAUDE_KNOWLEDGE)
+  : path.join(process.cwd(), '.scraude', 'knowledge');
+
+/**
+ * Die Startdateien des Wissensspeichers. Mehr als drei wären eine
+ * Aufforderung, Regeln zu verteilen statt sie zu schreiben.
+ */
+const KNOWLEDGE_DATEIEN = {
+  'architecture.md': 'Architektur — Schichten, Grenzen, Technologie-Entscheidungen',
+  'business-rules.md': 'Fachliche Regeln — was gilt, unabhängig von der Oberfläche',
+  'ui-states.md': 'UI-Zustände — wie sich die Oberfläche in welchem Zustand verhält'
+};
+
+const KNOWLEDGE_KOPF = (titel) =>
+  `# ${titel}
+
+Jeder Abschnitt ist ein Beschluss, kein Vorschlag. Sie werden **angehängt**,
+nicht überschrieben: eine Regel, die nicht mehr gilt, bekommt \`(abgelöst von
+…)\` an den Titel, bleibt aber stehen. Sonst steht in drei Monaten nirgends,
+warum es einmal anders war.
+
+Format je Beschluss:
+
+    ### <kurzer Anker-Titel>
+    Gilt für: <Stichwörter, nach denen gesucht wird>
+    Beschlossen: <Datum>
+
+    <Der Beschluss in einem oder zwei Sätzen — und warum.>
+
+Gesucht wird darin mechanisch:
+\`board-store.js knowledge <stichwort>\`. Was ein Ticket betrifft, wird
+darum nicht in das Ticket kopiert, sondern dort als \`regeln\` verwiesen —
+eine Kopie veraltet, ein Verweis nicht.
+`;
+
+/**
  * Zuordnung Komplexität → Modell und Effort.
  *
  * Bewusst im Board und nicht im Code festgeschrieben: welches Modell zu
@@ -116,7 +166,11 @@ const DEFAULT_DESIGN = {
   datei: null,
   seite: null,
   fundament: [],
-  export_pfad: null
+  export_pfad: null,
+  // Skill, der vor jeder Design-Arbeit geladen wird (z. B.
+  // "emil-design-eng"). Null heißt: keiner vorhanden — dann wird auch
+  // keiner erwähnt, statt einen zu verlangen, den das Projekt nicht hat.
+  skill: null
 };
 
 /**
@@ -150,6 +204,26 @@ const DEFAULT_CONFIG = {
   // hat der User mit dem Setzen dieser Einstellung erteilt. Gilt nur für
   // "archivieren": Löschen fragt immer, weil es nicht zurückzuholen ist.
   chatAbschlussSofort: false,
+  // Ein eigener Branch pro Sprint (`sprint/S-01`), gegen den die
+  // Ticket-PRs laufen. Der Gewinn ist der Kontrollpunkt: in den
+  // Sprint-Branch darf viel automatisch laufen, weil zwischen ihm und
+  // main der User steht. Ohne ihn liegt die einzige Grenze bei main, und
+  // dann muss jeder einzelne PR von Hand durch.
+  sprintBranch: true,
+  // Darf der Test-Agent nach grüner AC-Abnahme selbst in den
+  // Sprint-Branch mergen? Standard nein — Kernprinzip 4 gilt, bis der
+  // User das hier bewusst umstellt. Und selbst dann nur bis zum
+  // Sprint-Branch: sprint/<n> → main bleibt immer seine Entscheidung.
+  autoMerge: false,
+  // Wie oft ein Ticket nach einem Fehlerbericht zurück in die Umsetzung
+  // geht, bevor eskaliert wird. Drei Runden sind die Grenze, nach der ein
+  // weiterer Versuch erfahrungsgemäß nichts findet, was die drei davor
+  // nicht gefunden haben.
+  maxTestLoops: 3,
+  // Befehl, der die Testsuite ausführt. Steht er hier, muss kein Chat ihn
+  // erraten und keiner führt "irgendwas mit test" aus. Pro Repo
+  // überschreibbar in repos.<name>.testbefehl.
+  testbefehl: null,
   design: DEFAULT_DESIGN
 };
 
@@ -368,6 +442,133 @@ function nextSprintId(board) {
   return `S-${String(max + 1).padStart(2, '0')}`;
 }
 
+// --- Wissensspeicher -------------------------------------------------------
+
+function knowledgeExists() {
+  return fs.existsSync(KNOWLEDGE_DIR);
+}
+
+/**
+ * Legt `.scraude/knowledge/` mit den drei Startdateien an. Vorhandene
+ * Dateien werden nie angefasst — in ihnen stehen Beschlüsse.
+ */
+function initKnowledge() {
+  const angelegt = [];
+  const vorhanden = [];
+  fs.mkdirSync(KNOWLEDGE_DIR, { recursive: true });
+  Object.entries(KNOWLEDGE_DATEIEN).forEach(([datei, titel]) => {
+    const pfad = path.join(KNOWLEDGE_DIR, datei);
+    if (fs.existsSync(pfad)) {
+      vorhanden.push(datei);
+      return;
+    }
+    fs.writeFileSync(pfad, KNOWLEDGE_KOPF(titel), 'utf8');
+    angelegt.push(datei);
+  });
+  return { pfad: KNOWLEDGE_DIR, angelegt, vorhanden };
+}
+
+/**
+ * Macht aus einem Titel einen Anker, mit dem auf die Regel verwiesen wird:
+ * `ui-states.md#card-zustaende`. Bewusst dieselbe Mechanik wie `slugify`
+ * für Branches — ein Anker, der sich aus dem Titel ergibt, muss nirgends
+ * gepflegt werden.
+ */
+function knowledgeAnchor(titel) {
+  return slugify(titel);
+}
+
+/**
+ * Liest alle Beschlüsse aus dem Wissensspeicher. Ein Beschluss ist ein
+ * `### `-Abschnitt; alles davor ist Kopf der Datei.
+ *
+ * Bewusst ein dummer Parser: das Format soll von Hand schreibbar bleiben.
+ * Was er nicht versteht, landet im Text der Regel und ist damit nicht
+ * verloren, nur nicht durchsuchbar.
+ */
+function knowledgeRules() {
+  if (!knowledgeExists()) return [];
+  const regeln = [];
+  fs.readdirSync(KNOWLEDGE_DIR)
+    .filter((f) => f.endsWith('.md'))
+    .sort()
+    .forEach((datei) => {
+      const inhalt = fs.readFileSync(path.join(KNOWLEDGE_DIR, datei), 'utf8');
+      const bloecke = inhalt.split(/^### /m).slice(1);
+      bloecke.forEach((block) => {
+        const zeilen = block.split('\n');
+        const titel = zeilen[0].trim();
+        const rest = zeilen.slice(1).join('\n');
+        const tags = (rest.match(/^Gilt f(?:ü|ue)r:\s*(.+)$/m) || [, ''])[1]
+          .split(/[,;]/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        regeln.push({
+          ref: `${datei}#${knowledgeAnchor(titel)}`,
+          datei,
+          titel,
+          tags,
+          abgeloest: /\babgel(?:ö|oe)st\b/i.test(titel),
+          text: `### ${titel}\n${rest}`.trim()
+        });
+      });
+    });
+  return regeln;
+}
+
+/** Index ohne Volltext — das ist die billige Ansicht für die Planung. */
+function knowledgeIndex() {
+  return knowledgeRules().map(({ ref, titel, tags, abgeloest }) => ({
+    ref,
+    titel,
+    tags,
+    abgeloest
+  }));
+}
+
+/**
+ * Sucht Beschlüsse zu Stichwörtern — in Titel, `Gilt für` und Volltext.
+ * Abgelöste Regeln kommen mit, aber am Ende und markiert: dass es früher
+ * anders war, ist beim Planen oft genau die Information, die fehlt.
+ */
+function knowledgeFind(begriffe) {
+  const suche = (Array.isArray(begriffe) ? begriffe : [begriffe])
+    .filter(Boolean)
+    .map((b) => String(b).toLowerCase());
+  if (!suche.length) return knowledgeRules();
+  return knowledgeRules()
+    .map((r) => {
+      const heu = `${r.titel} ${r.tags.join(' ')} ${r.text}`.toLowerCase();
+      const treffer = suche.filter((b) => heu.includes(b));
+      return { ...r, treffer: treffer.length };
+    })
+    .filter((r) => r.treffer > 0)
+    .sort((a, b) => a.abgeloest - b.abgeloest || b.treffer - a.treffer);
+}
+
+/**
+ * Löst die `regeln`-Verweise eines Tickets in Volltext auf.
+ *
+ * Warum verweisen und nicht kopieren: eine Kopie im Ticket veraltet in dem
+ * Moment, in dem die Regel geschärft wird — und dann stehen zwei Fassungen
+ * da, von denen die falsche näher am Umsetzer liegt. Der Verweis wird beim
+ * Briefing und bei `ticket` aufgelöst, der Umsetzer hat den Volltext also
+ * genauso vor Augen, nur eben den aktuellen.
+ */
+function resolveRegeln(refs) {
+  const alle = knowledgeRules();
+  return (refs || []).map((ref) => {
+    const treffer = alle.find((r) => r.ref === ref);
+    return (
+      treffer || {
+        ref,
+        fehlt: true,
+        text: `### (nicht gefunden: ${ref})\nVerweis zeigt auf keine Regel im Wissensspeicher — Tippfehler oder Regel entfernt.`
+      }
+    );
+  });
+}
+
 // --- Tickets ---------------------------------------------------------------
 
 /**
@@ -402,6 +603,21 @@ function createTicket(board, data) {
     chat: data.chat || null,
     // null = nichts Sichtbares. Sonst { board, stand } — siehe normalizeDesign.
     design: normalizeDesign(data.design),
+    // Testbare Akzeptanzkriterien im Given-When-Then-Format. Sie sind der
+    // Grund, aus dem der Umsetzer nicht rückfragen muss und der Prüfer
+    // nicht raten muss, was "fertig" heißt.
+    acs: normalizeAcs(data.acs),
+    // Verweise in den Wissensspeicher: ["ui-states.md#card-zustaende"].
+    // null heißt "noch nicht nachgesehen" und ist ein Mangel in der
+    // Definition of Ready — [] heißt "nachgesehen, nichts betroffen".
+    regeln: data.regeln === undefined ? null : data.regeln,
+    // Wann die Definition of Ready mit dem User abgenommen wurde.
+    dor_abgenommen_am: null,
+    // Prüfläufe des Test-Agenten: { versuche, gruen, befund, zuletzt_am }
+    testlauf: { versuche: 0, gruen: false, befund: null, zuletzt_am: null },
+    // Korrekturen an der A/K-Bewertung, ausgewertet von der Mini-Retro:
+    // war die Einschätzung beim Planen treffend?
+    komplexitaet_korrekturen: [],
     ueberschneidet_mit: data.ueberschneidet_mit || [],
     blockiert_von: data.blockiert_von || [],
     erstellt_waehrend: data.erstellt_waehrend || null,
@@ -512,11 +728,33 @@ function modelFor(board, id) {
 }
 
 function updateTicket(board, id, updates) {
-  requireTicket(board, id);
+  const vorher = requireTicket(board, id);
   const neu = { ...board.tickets[id], ...updates };
   // Design kommt oft als Kurzform (`true`) oder halb gefüllt herein —
   // einmal durch dieselbe Normalisierung wie beim Anlegen.
   if (updates && 'design' in updates) neu.design = normalizeDesign(updates.design);
+  if (updates && 'acs' in updates) neu.acs = normalizeAcs(updates.acs);
+
+  /**
+   * Eine korrigierte A/K-Bewertung wird mitgeschrieben, nicht nur ersetzt.
+   * Die Retro-Frage "waren die Bewertungen treffend?" ist sonst nicht
+   * beantwortbar: nach der Korrektur sieht jedes Ticket richtig bewertet
+   * aus. Nur Korrekturen *nach* dem Planen zählen — im Backlog ist das
+   * Nachschärfen der Zweck der Übung, kein Fehler.
+   */
+  if (
+    updates &&
+    updates.komplexitaet &&
+    updates.komplexitaet !== vorher.komplexitaet &&
+    vorher.komplexitaet &&
+    !['backlog'].includes(vorher.status)
+  ) {
+    neu.komplexitaet_korrekturen = [
+      ...(vorher.komplexitaet_korrekturen || []),
+      { von: vorher.komplexitaet, zu: updates.komplexitaet, am: new Date().toISOString() }
+    ];
+  }
+
   board.tickets[id] = neu;
   writeBoard(board);
   return board.tickets[id];
@@ -547,7 +785,225 @@ function checkReady(board, id) {
         : 'Design noch nicht abgestimmt — design.board nicht gesetzt'
     );
   }
-  return { id, ready: fehlt.length === 0, fehlt };
+
+  /**
+   * Akzeptanzkriterien. Sie sind die Bedingung, unter der ein Umsetzer
+   * ohne Rückfrage arbeiten und ein Prüfer ohne Rücksprache abnehmen kann
+   * — ohne sie ist "fertig" eine Meinung.
+   *
+   * Für `spike` nicht verlangt: dessen Ergebnis ist eine Erkenntnis, die
+   * sich vorher nicht als Kriterium formulieren lässt. Für `chore` auch
+   * nicht, wenn nichts Fachliches dahinter steht.
+   */
+  if (
+    ['feature', 'bug'].includes(ticket.typ) &&
+    !(ticket.acs || []).length &&
+    !istAltesTicket(ticket)
+  ) {
+    fehlt.push('keine Akzeptanzkriterien (Given-When-Then)');
+  }
+
+  /**
+   * Der Wissensspeicher wird nicht automatisch durchsucht — aber es wird
+   * verlangt, dass jemand nachgesehen hat. `regeln: null` heißt "noch
+   * nicht nachgesehen", `[]` heißt "nachgesehen, nichts betroffen". Der
+   * Unterschied ist der ganze Punkt: ohne ihn ist "keine Regeln" von
+   * "nicht geprüft" nicht zu unterscheiden, und genau so werden Beschlüsse
+   * still überschrieben.
+   */
+  if (ticket.regeln === null && knowledgeIndex().length) {
+    fehlt.push(
+      'Wissensspeicher nicht geprüft (regeln ist null — [] setzen, wenn nichts betroffen ist)'
+    );
+  }
+  const fehlendeRegeln = resolveRegeln(ticket.regeln).filter((r) => r.fehlt);
+  if (fehlendeRegeln.length) {
+    fehlt.push(`regeln verweist ins Leere: ${fehlendeRegeln.map((r) => r.ref).join(', ')}`);
+  }
+
+  if (!ticket.komplexitaet && !istAltesTicket(ticket)) {
+    fehlt.push('komplexitaet nicht bewertet (keine Modell-Zuweisung möglich)');
+  }
+
+  return {
+    id,
+    ready: fehlt.length === 0,
+    fehlt,
+    // Was bei einem alten Ticket nachzutragen wäre, ohne es zu blockieren.
+    nachzutragen: istAltesTicket(ticket)
+      ? [
+          !(ticket.acs || []).length && ['feature', 'bug'].includes(ticket.typ)
+            ? 'Akzeptanzkriterien'
+            : null,
+          !ticket.komplexitaet ? 'komplexitaet' : null
+        ].filter(Boolean)
+      : [],
+    dor_abgenommen_am: ticket.dor_abgenommen_am || null
+  };
+}
+
+/**
+ * Ein Ticket aus einem Board vor 0.5.0 — erkennbar daran, dass das Feld
+ * `acs` noch gar nicht existiert (seit 0.5.0 legt `createTicket` es immer
+ * an, notfalls als `[]`).
+ *
+ * Solche Tickets werden **nicht** blockiert. Ein laufender Sprint, der nach
+ * einem Plugin-Update plötzlich keinen Start mehr zulässt, ist kein
+ * durchgesetzter Standard, sondern ein kaputtes Update: der User hat nichts
+ * falsch gemacht, und die Regel gab es beim Anlegen noch nicht. Was fehlt,
+ * steht als `nachzutragen` in der Prüfung — nachtragen lohnt, blockieren
+ * nicht.
+ */
+function istAltesTicket(ticket) {
+  return ticket.acs === undefined;
+}
+
+/**
+ * Hält fest, dass die Definition of Ready mit dem User durchgegangen wurde
+ * (Gatekeeper-Phase der Planung). Verweigert die Abnahme, solange der
+ * mechanische Teil rot ist — eine Abnahme, die über offene Mängel
+ * hinweggeht, wäre keine.
+ *
+ * Die Abnahme ist bewusst keine Startbedingung: ein schnelles Ticket
+ * zwischendurch soll nicht an einem Häkchen hängen. Gezählt wird sie
+ * trotzdem — die Retro sieht so, wie viel am Gatekeeper vorbeiging.
+ */
+function markReady(board, id) {
+  const pruefung = checkReady(board, id);
+  if (!pruefung.ready) {
+    throw new Error(
+      `${id} ist nicht ready: ${pruefung.fehlt.join('; ')} — erst nachschärfen, dann abnehmen.`
+    );
+  }
+  const ticket = updateTicket(board, id, {
+    dor_abgenommen_am: new Date().toISOString()
+  });
+  return { id, dor_abgenommen_am: ticket.dor_abgenommen_am };
+}
+
+/**
+ * Definition of Done, mechanischer Teil — das Gegenstück zu checkReady.
+ * Gibt zugleich das Urteil über den Auto-Merge aus, damit das an einer
+ * Stelle entschieden wird und nicht in drei Skills unterschiedlich.
+ */
+function checkDone(board, id) {
+  const ticket = requireTicket(board, id);
+  const cfg = boardConfig(board);
+  const fehlt = [];
+
+  const acs = ticket.acs || [];
+  const offen = acs.filter((ac) => !ac.erfuellt);
+  if (!acs.length) {
+    if (['feature', 'bug'].includes(ticket.typ) && !istAltesTicket(ticket)) {
+      fehlt.push('keine Akzeptanzkriterien vorhanden — nichts abzunehmen');
+    }
+  } else if (offen.length) {
+    fehlt.push(`${offen.length} von ${acs.length} Akzeptanzkriterien offen`);
+  }
+
+  // Bei einem Ticket aus einem alten Board gab es die Prüfkette noch nicht
+  // — sie nachträglich zu verlangen, hielte einen laufenden Sprint auf.
+  if ((!ticket.testlauf || !ticket.testlauf.gruen) && !istAltesTicket(ticket)) {
+    fehlt.push('kein grüner Prüflauf gemeldet (test-report)');
+  }
+  if (ticket.design && ticket.design.stand !== 'abgestimmt') {
+    fehlt.push('Design nicht abgestimmt');
+  }
+
+  const sprint = ticket.sprint_id && board.sprints[ticket.sprint_id];
+  const ziel = (sprint && sprint.sprint_branch) || null;
+
+  // Auto-Merge: jede Bedingung einzeln, damit die Ausgabe sagt, warum
+  // nicht — "nein" ohne Grund führt dazu, dass es jemand von Hand macht.
+  let autoMerge = { erlaubt: false, ziel, grund: null };
+  if (!cfg.autoMerge) {
+    autoMerge.grund = 'config.autoMerge ist aus — Merge bleibt beim User (Kernprinzip 4)';
+  } else if (!ziel) {
+    autoMerge.grund = 'kein Sprint-Branch — ohne ihn wäre das Ziel main, und dort nie automatisch';
+  } else if (fehlt.length) {
+    autoMerge.grund = `Definition of Done offen: ${fehlt.join('; ')}`;
+  } else if (ticket.status !== 'review') {
+    autoMerge.grund = `Status ist "${ticket.status}", erwartet "review"`;
+  } else {
+    autoMerge = { erlaubt: true, ziel, grund: `alle ACs grün, Ziel ${ziel}` };
+  }
+
+  return {
+    id,
+    done: fehlt.length === 0,
+    fehlt,
+    acs: { gesamt: acs.length, erfuellt: acs.length - offen.length },
+    testlauf: ticket.testlauf || null,
+    auto_merge: autoMerge
+  };
+}
+
+/**
+ * Hakt ein Akzeptanzkriterium ab oder öffnet es wieder. Gezählt wird ab 1,
+ * weil darüber mit dem User geredet wird ("AC 2 hängt").
+ */
+function setAc(board, id, nummer, stand, befund) {
+  const ticket = requireTicket(board, id);
+  const acs = ticket.acs || [];
+  const idx = Number(nummer) - 1;
+  if (!Number.isInteger(idx) || idx < 0 || idx >= acs.length) {
+    throw new Error(
+      `${id} hat ${acs.length} Akzeptanzkriterien — "${nummer}" liegt daneben.`
+    );
+  }
+  if (!['erfuellt', 'offen'].includes(stand)) {
+    throw new Error(`Stand muss "erfuellt" oder "offen" sein, nicht "${stand}".`);
+  }
+  acs[idx] = {
+    ...acs[idx],
+    erfuellt: stand === 'erfuellt',
+    geprueft_am: new Date().toISOString(),
+    befund: befund || null
+  };
+  updateTicket(board, id, { acs });
+  return { id, nummer: idx + 1, ac: board.tickets[id].acs[idx] };
+}
+
+/**
+ * Ergebnis eines Prüflaufs. Zählt die Runden selbst, damit die Grenze aus
+ * `config.maxTestLoops` nicht in jedem Skill neu nachgehalten wird — und
+ * sagt, was als Nächstes zu tun ist: zurück in die Umsetzung oder an den
+ * User eskalieren.
+ */
+function testReport(board, id, stand, befund) {
+  const ticket = requireTicket(board, id);
+  if (!['gruen', 'fehler'].includes(stand)) {
+    throw new Error(`Stand muss "gruen" oder "fehler" sein, nicht "${stand}".`);
+  }
+  const cfg = boardConfig(board);
+  const vorher = ticket.testlauf || { versuche: 0 };
+  const versuche = vorher.versuche + 1;
+  const testlauf = {
+    versuche,
+    gruen: stand === 'gruen',
+    befund: befund || null,
+    zuletzt_am: new Date().toISOString()
+  };
+  updateTicket(board, id, { testlauf });
+
+  const weiter =
+    stand === 'gruen'
+      ? 'abnahme'
+      : versuche >= cfg.maxTestLoops
+        ? 'eskalieren'
+        : 'nachbessern';
+
+  return {
+    id,
+    testlauf,
+    max: cfg.maxTestLoops,
+    weiter,
+    hinweis: {
+      abnahme: 'Grün — Definition of Done mit check-done prüfen.',
+      nachbessern: `Fehlerbericht zurück in die Umsetzung (Runde ${versuche} von ${cfg.maxTestLoops}).`,
+      eskalieren: `Grenze aus config.maxTestLoops erreicht (${versuche}) — an den User eskalieren, nicht weiter schleifen.`
+    }[weiter]
+  };
 }
 
 /**
@@ -574,12 +1030,30 @@ function nextTicket(board) {
  * Branch-Namen, Status und `aktuelles_ticket` in einem Schritt.
  * Erstellt den Branch NICHT — das macht der Command per git.
  */
-function startTicket(board, id) {
+function startTicket(board, id, { trotzdem = false } = {}) {
   const ticket = requireTicket(board, id);
   const blocker = openBlockers(board, id);
   if (blocker.length) {
     throw new Error(
       `${id} ist blockiert von: ${blocker.join(', ')} — erst diese abschließen.`
+    );
+  }
+
+  /**
+   * Die Definition of Ready wird hier *erzwungen*, nicht nur empfohlen.
+   *
+   * Der Grund hängt an der Zero-Question-Policy: ein Umsetzer darf nur
+   * deshalb ohne Rückfragen arbeiten, weil vorher alles geklärt wurde. Ist
+   * das Tor löchrig, landen die Fragen in der Umsetzung — und dort kostet
+   * jede das Dreifache. `--trotzdem` bleibt offen, weil es Fälle gibt, in
+   * denen der User das bewusst will; dann ist es seine Entscheidung und
+   * nicht ein übersehener Schritt.
+   */
+  const pruefung = checkReady(board, id);
+  if (!pruefung.ready && !trotzdem) {
+    throw new Error(
+      `${id} ist nicht ready: ${pruefung.fehlt.join('; ')}. ` +
+        'Erst nachschärfen (Gatekeeper-Phase der Planung) — "--trotzdem" startet bewusst daran vorbei.'
     );
   }
 
@@ -605,7 +1079,62 @@ function startTicket(board, id) {
   board.aktuelles_ticket = id;
   writeBoard(board);
 
-  return { id, branch, pausiert, ticket };
+  return {
+    id,
+    branch,
+    // Woher der Branch abzweigt und wohin der PR später läuft: der
+    // Sprint-Branch, wenn es einen gibt, sonst der Base-Branch des Repos.
+    base: baseBranchFor(board, id),
+    pausiert,
+    ticket,
+    nicht_ready: pruefung.ready ? null : pruefung.fehlt
+  };
+}
+
+/**
+ * Basis-Branch für ein Ticket: der Sprint-Branch, wenn der Sprint einen
+ * hat, sonst der Base-Branch des Repos (bzw. `main`).
+ *
+ * An einer Stelle gerechnet, weil sonst `start-ticket` gegen den
+ * Sprint-Branch abzweigt und der PR gegen main läuft — der Fehler, bei dem
+ * ein PR plötzlich fünf fremde Commits enthält.
+ */
+function baseBranchFor(board, id) {
+  const ticket = board.tickets[id];
+  const sprint = ticket && ticket.sprint_id && board.sprints[ticket.sprint_id];
+  if (sprint && sprint.sprint_branch) return sprint.sprint_branch;
+  const cfg = boardConfig(board);
+  const repo = ticket && ticket.repo && cfg.repos[ticket.repo];
+  return (repo && repo.base_branch) || 'main';
+}
+
+/**
+ * Ein einzelnes Ticket mit allem, was zum Umsetzen gebraucht wird — und
+ * nichts darüber hinaus.
+ *
+ * Das ist der Unterschied zu `get-board`: dort stehen alle Tickets mit
+ * allen Beschreibungen, und ein Umsetzer, der eins davon braucht, liest
+ * den Rest mit. Hier kommen die Regeln aus dem Wissensspeicher gleich im
+ * Volltext mit, damit niemand danach suchen muss.
+ */
+function ticketDetail(board, id) {
+  const ticket = requireTicket(board, id);
+  return {
+    id,
+    ticket,
+    base: baseBranchFor(board, id),
+    modell: modelFor(board, id),
+    regeln: resolveRegeln(ticket.regeln),
+    ready: checkReady(board, id),
+    testbefehl: testbefehlFor(board, ticket.repo)
+  };
+}
+
+/** Testbefehl: pro Repo, sonst projektweit. */
+function testbefehlFor(board, repoName) {
+  const cfg = boardConfig(board);
+  const repo = repoName && cfg.repos[repoName];
+  return (repo && repo.testbefehl) || cfg.testbefehl || null;
 }
 
 /** Nimmt das zuletzt pausierte Ticket wieder auf (Kernprinzip 7). */
@@ -687,6 +1216,69 @@ function normalizeDesign(wert) {
     board: wert.board || null,
     stand: wert.stand === 'abgestimmt' ? 'abgestimmt' : 'offen'
   };
+}
+
+/**
+ * Bringt Akzeptanzkriterien in eine Form, die sich abhaken lässt.
+ *
+ * Erlaubt sind drei Schreibweisen, weil die bequemste beim Planen eine
+ * Zeile ist und die genaueste ein Objekt:
+ *
+ *   "Gegeben eine leere Liste, wenn der Screen öffnet, dann steht dort …"
+ *   { given: "…", when: "…", then: "…" }
+ *   { text: "…" }                       (wenn Given-When-Then nicht passt)
+ *
+ * Die Einzeiler werden an den Schlüsselwörtern zerlegt — gelingt das nicht,
+ * bleibt der Satz als `text` stehen. Ein AC, das nur deshalb verloren geht,
+ * weil der Parser es nicht mochte, wäre der schlimmere Fehler.
+ */
+function normalizeAcs(wert) {
+  if (!wert) return [];
+  const liste = Array.isArray(wert) ? wert : [wert];
+  return liste.map((eintrag) => {
+    const leer = { given: null, when: null, then: null, text: null };
+    let teile = leer;
+
+    if (typeof eintrag === 'string') {
+      const m = eintrag.match(
+        /^\s*(?:given|gegeben)\s*:?\s*(.+?)[,.]?\s*(?:when|wenn)\s*:?\s*(.+?)[,.]?\s*(?:then|dann)\s*:?\s*(.+)$/is
+      );
+      teile = m
+        ? { ...leer, given: m[1].trim(), when: m[2].trim(), then: m[3].trim() }
+        : { ...leer, text: eintrag.trim() };
+    } else if (eintrag && typeof eintrag === 'object') {
+      teile = {
+        given: eintrag.given || null,
+        when: eintrag.when || null,
+        then: eintrag.then || null,
+        text: eintrag.text || null
+      };
+      if (!teile.given && !teile.when && !teile.then && !teile.text) {
+        teile = { ...leer, text: JSON.stringify(eintrag) };
+      }
+    }
+
+    return {
+      ...teile,
+      // Abgehakt wird vom Test-Agenten gegen die laufende Anwendung, nicht
+      // vom Umsetzer gegen seine Absicht.
+      erfuellt: Boolean(eintrag && eintrag.erfuellt),
+      geprueft_am: (eintrag && eintrag.geprueft_am) || null,
+      befund: (eintrag && eintrag.befund) || null
+    };
+  });
+}
+
+/** Ein AC als eine lesbare Zeile — für Briefing, Board und Bericht. */
+function acZeile(ac) {
+  if (ac.text) return ac.text;
+  return [
+    ac.given ? `Gegeben ${ac.given}` : null,
+    ac.when ? `wenn ${ac.when}` : null,
+    ac.then ? `dann ${ac.then}` : null
+  ]
+    .filter(Boolean)
+    .join(', ');
 }
 
 /** Repo-Eintrag aus der Config, mit Defaults und klarer Fehlermeldung. */
@@ -842,8 +1434,25 @@ function briefing(board, ids, { uebergabe = false } = {}) {
       repo.pfad ? ` (${repo.pfad})` : ''
     }.`
   );
+  const sprintBranch = sprintId && board.sprints[sprintId].sprint_branch;
   z(`Base-Branch: ${repo.base_branch} · Merge-Stil: ${repo.merge_stil}`);
+  if (sprintBranch) {
+    z(
+      `Gearbeitet wird gegen den Sprint-Branch **${sprintBranch}**: Ticket-Branches`
+    );
+    z(
+      `zweigen von ihm ab, Ticket-PRs laufen gegen ihn. Nicht gegen ${repo.base_branch} —`
+    );
+    z(`dorthin geht ${sprintBranch} erst nach der Abnahme durch den User.`);
+  }
   z('Pro Ticket ein eigener Branch nach dem Scraude-Muster, ein eigener PR.');
+  z();
+  z('## Keine Rückfragen');
+  z('Alles Fachliche wurde in der Planung geklärt und steht unten als');
+  z('Akzeptanzkriterium. Unterbrich nur bei einem echten Widerspruch im Code');
+  z('oder einem Blocker von außen — nicht bei einer Entscheidung, die die');
+  z('Kriterien schon treffen. Fehlt dort etwas wirklich, ist das ein Mangel');
+  z('am Ticket: melden, nicht selbst festlegen.');
   z();
   z('## Tickets');
   tickets.forEach(({ id, ticket }) => {
@@ -851,6 +1460,15 @@ function briefing(board, ids, { uebergabe = false } = {}) {
       .join(', ');
     z(`### ${id} — ${ticket.title} (${kopf}, Prio ${ticket.prioritaet})`);
     if (ticket.beschreibung) z(ticket.beschreibung.trim());
+    if ((ticket.acs || []).length) {
+      z();
+      z('Akzeptanzkriterien — daran wird abgenommen, Tests müssen sie abdecken:');
+      ticket.acs.forEach((ac, i) => z(`${i + 1}. ${acZeile(ac)}`));
+    } else {
+      z();
+      z('(Keine Akzeptanzkriterien im Ticket — das ist ein Mangel. Melden,');
+      z('statt sie selbst zu erfinden.)');
+    }
     if (ticket.design) {
       z(
         ticket.design.stand === 'abgestimmt'
@@ -899,6 +1517,9 @@ function briefing(board, ids, { uebergabe = false } = {}) {
     const mitDesign = tickets.filter(({ ticket }) => ticket.design);
     z('## Design');
     z(`Tool: ${cfg.design.tool}${cfg.design.datei ? ` · ${cfg.design.datei}` : ''}`);
+    if (cfg.design.skill) {
+      z(`Vor jeder Design-Arbeit das Skill \`${cfg.design.skill}\` laden — ohne Ausnahme.`);
+    }
     if (cfg.design.seite) z(`Besprochen wird auf: ${cfg.design.seite}`);
     if (cfg.design.fundament.length) {
       z('Festgelegt — nicht neu erfinden, sondern verwenden:');
@@ -921,6 +1542,49 @@ function briefing(board, ids, { uebergabe = false } = {}) {
     }
     z();
   }
+
+  /**
+   * Die Beschlüsse aus dem Wissensspeicher — im Volltext, nicht als Pfad.
+   *
+   * Ein Verweis auf eine Datei, die der Chat erst suchen und lesen muss,
+   * wird bei der ersten knappen Runde übersprungen. Was gelten soll, muss
+   * vor Augen stehen.
+   */
+  const regelRefs = [...new Set(tickets.flatMap(({ ticket }) => ticket.regeln || []))];
+  const regeln = resolveRegeln(regelRefs);
+  if (regeln.length) {
+    z('## Geltende Projektbeschlüsse');
+    z('Aus dem Wissensspeicher, auf diese Tickets bezogen. Sie sind');
+    z('**beschlossen**: Abweichen ist eine Rückfrage, keine Entscheidung,');
+    z('die unterwegs getroffen wird.');
+    z();
+    regeln.forEach((r) => {
+      z(r.text);
+      z();
+    });
+  } else if (knowledgeIndex().length) {
+    z('## Geltende Projektbeschlüsse');
+    z('Keine dieser Tickets verweist auf eine Regel im Wissensspeicher.');
+    z(`Fällt dir unterwegs eine auf, die betroffen ist (\`${KNOWLEDGE_DIR}\`):`);
+    z('melden, nicht stillschweigend überschreiben.');
+    z();
+  }
+
+  const testbefehl = testbefehlFor(board, repo.name);
+  z('## Tests');
+  z('Jedes Ticket bringt Unit- und Integrationstests mit, die seine');
+  z('Akzeptanzkriterien abdecken. Ein Ticket ohne Tests zu den Kriterien ist');
+  z('nicht fertig, auch wenn es funktioniert — geprüft wird es später von');
+  z('einem Agenten, der deinen Verlauf nicht kennt.');
+  if (testbefehl) {
+    z('```bash');
+    z(testbefehl);
+    z('```');
+  } else {
+    z('(config.testbefehl ist nicht gesetzt — den Befehl des Projekts');
+    z('verwenden und ihn dem Koordinator melden, damit er dort landet.)');
+  }
+  z();
 
   z('## Projektregeln');
   if (cfg.projektregeln.length) {
@@ -981,8 +1645,11 @@ function briefing(board, ids, { uebergabe = false } = {}) {
   z('Koordinator im PR.');
   z();
   z('## Grenzen');
-  z('- Nie selbst mergen und keinen Merge anstoßen.');
+  z('- Nie selbst mergen und keinen Merge anstoßen. Auch nicht in den');
+  z('  Sprint-Branch: ob dort automatisch gemergt wird, entscheidet der');
+  z('  Koordinator nach der AC-Abnahme, nicht der umsetzende Chat.');
   z('- Sprint-Lock nicht brechen: Neues geht ins Backlog.');
+  z('- Einen Beschluss aus dem Wissensspeicher nie stillschweigend ändern.');
   z('- Uncommittete Arbeit nie verwerfen.');
   z(
     `- Wird dieser Chat länger als ~${cfg.chatMessageLimit} Nachrichten: laufendes Ticket`
@@ -1182,11 +1849,26 @@ function planSprint(board, ticketIds) {
   }
 
   const id = nextSprintId(board);
+  const cfg = boardConfig(board);
   board.sprints[id] = {
     status: 'active',
     tickets: ticketIds,
     erstellt_am: new Date().toISOString(),
     abgeschlossen_am: null,
+    /**
+     * Der Sammelbranch des Sprints. Gegen ihn laufen die Ticket-PRs, und
+     * er selbst geht erst nach der Abnahme durch den User nach main.
+     *
+     * Das ist der Kontrollpunkt, der die Automatik überhaupt erlaubt: weil
+     * zwischen Sprint-Branch und main der User steht, darf innerhalb des
+     * Sprints viel von selbst laufen. Ohne ihn liegt die einzige Grenze
+     * bei main — und dann muss jeder einzelne PR von Hand durch.
+     *
+     * Das Anlegen des Branches macht der Command per git, nicht das
+     * Skript: das Board kennt keine Repos auf der Platte.
+     */
+    sprint_branch: cfg.sprintBranch ? `sprint/${id}` : null,
+    nach_main_gemergt_am: null,
     // Repo-Chats dieses Sprints — gefüllt vom Befehl "chat"
     chats: []
   };
@@ -1231,11 +1913,43 @@ function retroStats(board, sprintId) {
   const chats = sprint.chats || [];
   const gescheitert = chats.filter((c) => c.gescheitert);
 
+  /**
+   * Die Fragen, die die Retro laut Ablauf stellt — und die sich nur
+   * beantworten lassen, wenn sie unterwegs mitgeschrieben wurden:
+   *
+   * - Wo gab es Retry-Loops? → testlauf.versuche > 1
+   * - Waren die A/K-Bewertungen treffend? → komplexitaet_korrekturen
+   * - Ging etwas am Gatekeeper vorbei? → dor_abgenommen_am fehlt
+   *
+   * Alles drei über die Tickets des Sprints, nicht nur die fertigen: ein
+   * Ticket, das dreimal durch die Prüfung fiel und am Ende offen blieb,
+   * ist der interessanteste Fall.
+   */
+  const mitSchleifen = tickets
+    .filter((t) => (t.testlauf || {}).versuche > 1)
+    .map((t) => ({ titel: t.title, versuche: t.testlauf.versuche }));
+  const fehlbewertet = tickets
+    .filter((t) => (t.komplexitaet_korrekturen || []).length)
+    .map((t) => ({
+      titel: t.title,
+      korrekturen: t.komplexitaet_korrekturen.map((k) => `${k.von} → ${k.zu}`)
+    }));
+  const acs = tickets.flatMap((t) => t.acs || []);
+
   return {
     sprint: sprintId,
     tickets_gesamt: sprint.tickets.length,
     abgeschlossen: fertig.length,
     nach_herkunft: nachHerkunft,
+    acs_gesamt: acs.length,
+    acs_erfuellt: acs.filter((ac) => ac.erfuellt).length,
+    tickets_mit_pruefschleifen: mitSchleifen,
+    pruefschleifen_gesamt: tickets.reduce(
+      (n, t) => n + Math.max(0, ((t.testlauf || {}).versuche || 0) - 1),
+      0
+    ),
+    a_k_korrekturen: fehlbewertet,
+    ohne_dor_abnahme: tickets.filter((t) => !t.dor_abgenommen_am).length,
     offene_backlog_tickets: backlog.length,
     aeltestes_backlog_ticket: aeltestes,
     chats_gestartet: chats.length,
@@ -1289,16 +2003,51 @@ function closeSprint(board, { force = false } = {}) {
     .filter((c) => !c.archiviert_am)
     .map((c) => ({ chat: c.chat, repo: c.repo, gescheitert: c.gescheitert || null }));
 
+  /**
+   * Der Release-Schritt: der Sprint-Branch geht nach main, und das macht
+   * der User. Hier wird nur gemeldet, ob es passiert ist — ein Sprint, der
+   * geschlossen wird, ohne dass seine Arbeit in main liegt, ist der Fall,
+   * bei dem zwei Wochen später niemand weiß, wo sie geblieben ist.
+   */
+  const sprintBranch = board.sprints[id].sprint_branch || null;
+  const release = sprintBranch
+    ? {
+        branch: sprintBranch,
+        nach_main_gemergt_am: board.sprints[id].nach_main_gemergt_am || null,
+        offen: !board.sprints[id].nach_main_gemergt_am
+      }
+    : null;
+
   board.sprints[id].status = 'closed';
   board.sprints[id].abgeschlossen_am = new Date().toISOString();
   board.aktueller_sprint = null;
   writeBoard(board);
 
-  return { id, retro, zurueck_ins_backlog: offen, archivierbare_chats: archivierbar };
+  return {
+    id,
+    retro,
+    release,
+    zurueck_ins_backlog: offen,
+    archivierbare_chats: archivierbar
+  };
+}
+
+/**
+ * Hält fest, dass der Sprint-Branch in main gelandet ist. Wird vom
+ * post-merge-Hook aufgerufen — kein eigener Schritt für den User.
+ */
+function markReleased(board, sprintId) {
+  const sprint = board.sprints[sprintId];
+  if (!sprint) throw new Error(`Sprint ${sprintId} existiert nicht.`);
+  sprint.nach_main_gemergt_am = new Date().toISOString();
+  writeBoard(board);
+  return { sprint: sprintId, am: sprint.nach_main_gemergt_am };
 }
 
 module.exports = {
   BOARD_PATH,
+  KNOWLEDGE_DIR,
+  KNOWLEDGE_DATEIEN,
   EMPTY_BOARD,
   DEFAULT_MODELLE,
   DEFAULT_CHAT_MODELLE,
@@ -1322,16 +2071,34 @@ module.exports = {
   createTickets,
   updateTicket,
   normalizeDesign,
+  normalizeAcs,
+  istAltesTicket,
+  acZeile,
   checkReady,
+  markReady,
+  checkDone,
+  setAc,
+  testReport,
   modelFor,
   nextTicket,
   startTicket,
+  baseBranchFor,
+  ticketDetail,
+  testbefehlFor,
   resumeTicket,
   reviewTicket,
   finishTicket,
   planSprint,
   closeSprint,
+  markReleased,
   retroStats,
+  knowledgeExists,
+  initKnowledge,
+  knowledgeAnchor,
+  knowledgeRules,
+  knowledgeIndex,
+  knowledgeFind,
+  resolveRegeln,
   ticketAgeInDays,
   boardConfig,
   setConfig,
@@ -1348,22 +2115,32 @@ module.exports = {
 // --- CLI-Einstieg ----------------------------------------------------------
 
 const USAGE = `Befehle:
-  init                                Board anlegen
+  init                                Board + Wissensspeicher anlegen
   get-board                           board.json ausgeben
+  ticket T-001                        ein Ticket mit Regeln, ACs, Base-Branch
   create-ticket '<json>'              Ticket anlegen (mind. title)
   create-tickets '<json-array>'       mehrere anlegen, refs in blockiert_von
   update-ticket T-001 '<json>'        Felder eines Tickets ändern
   check-ready T-001                   Definition of Ready prüfen
+  ready T-001                         DoR abnehmen (Gatekeeper)
+  check-done T-001                    Definition of Done + Auto-Merge-Urteil
+  ac T-001                            Akzeptanzkriterien zeigen
+  ac T-001 <nr> erfuellt|offen [text] AC abhaken
+  test-report T-001 gruen|fehler [text]  Prüflauf melden, Runden zählen
   model-for [T-001]                   Modell + Effort für dieses Ticket
   impact ['<json-array>']             wie viele Tickets hängen an jedem?
   next-ticket                         nächstes unblockiertes Sprint-Ticket
-  start-ticket [T-001]                Ticket starten (pausiert das laufende)
+  start-ticket [T-001] [--trotzdem]   Ticket starten (pausiert das laufende)
   resume-ticket                       zuletzt pausiertes Ticket fortsetzen
   review-ticket T-001 [<pr-url>]      Status auf review, PR-URL speichern
   finish-ticket T-001                 Status auf done (post-merge)
   plan-sprint '["T-001","T-002"]'     neuen Sprint fixieren
   close-sprint [--force]              aktiven Sprint schließen + Retro
   retro [S-01]                        Retro-Zahlen ohne zu schließen
+
+Wissensspeicher (.scraude/knowledge/, versioniert):
+  knowledge                           Index aller Beschlüsse
+  knowledge <stichwort …>             Beschlüsse im Volltext suchen
 
 Koordinator und Repo-Chats:
   config ['<json>']                   Einstellungen zeigen bzw. ändern
@@ -1393,6 +2170,57 @@ if (require.main === module) {
           'ausserhalb-repo': `Board liegt außerhalb des Repos: ${result.ignore.pfad}`
         }[result.ignore.status];
         if (meldung) console.log(meldung);
+
+        // Der Wissensspeicher kommt mit — er ist keine Zusatzfunktion,
+        // sondern die Stelle, an der Beschlüsse einen Sprint überleben.
+        const wissen = initKnowledge();
+        console.log(
+          wissen.angelegt.length
+            ? `Wissensspeicher angelegt: ${wissen.pfad} (${wissen.angelegt.join(', ')})`
+            : `Wissensspeicher vorhanden: ${wissen.pfad}`
+        );
+        console.log(
+          'Der Wissensspeicher wird versioniert — anders als das Board. Einmal committen.'
+        );
+        break;
+      }
+      case 'ticket': {
+        if (!args[0]) throw new Error('ticket braucht eine Ticket-ID.');
+        console.log(JSON.stringify(ticketDetail(readBoard(), args[0]), null, 2));
+        break;
+      }
+      case 'knowledge': {
+        if (!knowledgeExists()) {
+          console.log(
+            `Kein Wissensspeicher unter ${KNOWLEDGE_DIR} — mit "init" anlegen.`
+          );
+          break;
+        }
+        if (args.length) {
+          const treffer = knowledgeFind(args);
+          if (!treffer.length) {
+            console.log(`Kein Beschluss zu: ${args.join(', ')}`);
+            break;
+          }
+          treffer.forEach((r) => {
+            console.log(`--- ${r.ref}${r.abgeloest ? '  [abgelöst]' : ''}`);
+            console.log(r.text);
+            console.log();
+          });
+        } else {
+          const index = knowledgeIndex();
+          if (!index.length) {
+            console.log(
+              `Wissensspeicher ist leer: ${KNOWLEDGE_DIR} — Beschlüsse als "### …"-Abschnitte anhängen.`
+            );
+            break;
+          }
+          index.forEach((r) =>
+            console.log(
+              `${r.ref}${r.abgeloest ? '  [abgelöst]' : ''}${r.tags.length ? `  (${r.tags.join(', ')})` : ''}`
+            )
+          );
+        }
         break;
       }
       case 'get-board': {
@@ -1429,6 +2257,52 @@ if (require.main === module) {
       }
       case 'check-ready': {
         console.log(JSON.stringify(checkReady(readBoard(), args[0]), null, 2));
+        break;
+      }
+      case 'ready': {
+        const board = readBoard();
+        const result = markReady(board, args[0]);
+        console.log(`${result.id}: Definition of Ready abgenommen — startbar.`);
+        break;
+      }
+      case 'check-done': {
+        const result = checkDone(readBoard(), args[0]);
+        console.log(JSON.stringify(result, null, 2));
+        break;
+      }
+      case 'ac': {
+        const board = readBoard();
+        const [id, nummer, stand, ...rest] = args;
+        if (!id) throw new Error('ac braucht eine Ticket-ID.');
+        if (!nummer) {
+          const acs = requireTicket(board, id).acs || [];
+          if (!acs.length) {
+            console.log(`${id} hat keine Akzeptanzkriterien.`);
+            break;
+          }
+          acs.forEach((ac, i) =>
+            console.log(
+              `${ac.erfuellt ? '[x]' : '[ ]'} ${i + 1}. ${acZeile(ac)}${ac.befund ? `  — ${ac.befund}` : ''}`
+            )
+          );
+          break;
+        }
+        const result = setAc(board, id, nummer, stand, rest.join(' '));
+        console.log(
+          `${result.id} AC ${result.nummer}: ${result.ac.erfuellt ? 'erfüllt' : 'offen'}${result.ac.befund ? ` — ${result.ac.befund}` : ''}`
+        );
+        break;
+      }
+      case 'test-report': {
+        const board = readBoard();
+        const [id, stand, ...rest] = args;
+        const result = testReport(board, id, stand, rest.join(' '));
+        console.log(
+          result.testlauf.gruen
+            ? `${result.id}: Prüflauf grün (Runde ${result.testlauf.versuche}).`
+            : `${result.id}: Prüflauf rot, Runde ${result.testlauf.versuche} von ${result.max}.`
+        );
+        console.log(result.hinweis);
         break;
       }
       case 'impact': {
@@ -1473,18 +2347,28 @@ if (require.main === module) {
       }
       case 'start-ticket': {
         const board = readBoard();
-        let id = args[0];
+        let id = args.find((a) => !a.startsWith('--'));
         if (!id) {
           const next = nextTicket(board);
           if (!next) throw new Error('Kein startbares Ticket im aktiven Sprint.');
           id = next.id;
         }
-        const result = startTicket(board, id);
+        const result = startTicket(board, id, {
+          trotzdem: args.includes('--trotzdem')
+        });
         if (result.pausiert) {
           console.log(`${result.pausiert} pausiert (Kernprinzip 7).`);
         }
-        console.log(`${result.id} gestartet — Branch: ${result.branch}`);
+        console.log(
+          `${result.id} gestartet — Branch: ${result.branch} (von ${result.base})`
+        );
+        console.log(`git checkout ${result.base} && git pull --ff-only`);
         console.log(`git checkout -b ${result.branch}`);
+        if (result.nicht_ready) {
+          console.log(
+            `Bewusst an der Definition of Ready vorbei gestartet: ${result.nicht_ready.join('; ')}`
+          );
+        }
         break;
       }
       case 'resume-ticket': {
@@ -1522,12 +2406,27 @@ if (require.main === module) {
         console.log(
           `Sprint ${id} aktiv mit ${sprint.tickets.length} Tickets: ${sprint.tickets.join(', ')}`
         );
+        if (sprint.sprint_branch) {
+          console.log(`Sprint-Branch: ${sprint.sprint_branch} — jetzt anlegen:`);
+          console.log(`git checkout -b ${sprint.sprint_branch}`);
+          console.log(
+            'Ticket-PRs laufen gegen diesen Branch. Nach main geht er erst nach der Abnahme durch den User.'
+          );
+        }
         break;
       }
       case 'close-sprint': {
         const board = readBoard();
         const result = closeSprint(board, { force: args.includes('--force') });
         console.log(`Sprint ${result.id} geschlossen.`);
+        if (result.release) {
+          console.log(
+            result.release.offen
+              ? `Noch nicht released: ${result.release.branch} liegt nicht in main. ` +
+                  'Der Merge dorthin ist die Entscheidung des Users — Freigabe einholen.'
+              : `Released: ${result.release.branch} → main am ${result.release.nach_main_gemergt_am}.`
+          );
+        }
         if (result.zurueck_ins_backlog.length) {
           console.log(
             `Zurück ins Backlog: ${result.zurueck_ins_backlog.join(', ')}`
