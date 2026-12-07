@@ -580,10 +580,24 @@ function resolveRegeln(refs) {
  * mitgeschrieben) oder "aktiv" (Nebenthema gemeldet) — siehe Kernprinzip 2.
  * Wird von der Mini-Retro in /sprint-close ausgewertet.
  */
+/**
+ * Wer setzt um? Normalerweise entscheidet das Studio (`studio route`) nach
+ * seiner Tabelle. `umsetzer` übersteuert das von Hand — "junior" oder
+ * "senior"; null hebt die Übersteuerung wieder auf.
+ */
+const UMSETZER = ['junior', 'senior'];
+
+function pruefeUmsetzer(data) {
+  if (data && 'umsetzer' in data && data.umsetzer !== null && !UMSETZER.includes(data.umsetzer)) {
+    throw new Error(`umsetzer muss "junior", "senior" oder null sein, nicht ${JSON.stringify(data.umsetzer)}.`);
+  }
+}
+
 function createTicket(board, data) {
   if (!data || !data.title) {
     throw new Error('Ticket braucht mindestens ein "title"-Feld.');
   }
+  pruefeUmsetzer(data);
   const id = nextTicketId(board);
   board.tickets[id] = {
     title: data.title,
@@ -597,6 +611,7 @@ function createTicket(board, data) {
     sprint_id: null,
     branch: null,
     pr_url: null,
+    ...(data.umsetzer ? { umsetzer: data.umsetzer } : {}),
     // In welchem Repo liegt die Arbeit, und welcher Chat macht sie? Beides
     // bleibt bei Einzel-Repo-Projekten einfach null.
     repo: data.repo || null,
@@ -729,6 +744,7 @@ function modelFor(board, id) {
 
 function updateTicket(board, id, updates) {
   const vorher = requireTicket(board, id);
+  pruefeUmsetzer(updates);
   const neu = { ...board.tickets[id], ...updates };
   // Design kommt oft als Kurzform (`true`) oder halb gefüllt herein —
   // einmal durch dieselbe Normalisierung wie beim Anlegen.
@@ -1128,6 +1144,17 @@ function ticketDetail(board, id) {
     ready: checkReady(board, id),
     testbefehl: testbefehlFor(board, ticket.repo)
   };
+}
+
+/**
+ * Branch und Base eines Tickets, ohne etwas zu ändern. Für Umsetzer, die
+ * nicht im Hauptthread laufen (der Junior über senior-junior): sie brauchen
+ * dieselben Namen wie `start-ticket`, dürfen aber weder `aktuelles_ticket`
+ * setzen noch ein laufendes Ticket pausieren.
+ */
+function branchFor(board, id) {
+  const ticket = requireTicket(board, id);
+  return { id, branch: ticket.branch || branchName(id, ticket.title), base: baseBranchFor(board, id) };
 }
 
 /** Testbefehl: pro Repo, sonst projektweit. */
@@ -2100,6 +2127,8 @@ module.exports = {
   knowledgeFind,
   resolveRegeln,
   ticketAgeInDays,
+  branchFor,
+  UMSETZER,
   boardConfig,
   setConfig,
   repoFor,
@@ -2131,6 +2160,7 @@ const USAGE = `Befehle:
   impact ['<json-array>']             wie viele Tickets hängen an jedem?
   next-ticket                         nächstes unblockiertes Sprint-Ticket
   start-ticket [T-001] [--trotzdem]   Ticket starten (pausiert das laufende)
+  branch-for T-001                    Branch + Base eines Tickets (ändert nichts)
   resume-ticket                       zuletzt pausiertes Ticket fortsetzen
   review-ticket T-001 [<pr-url>]      Status auf review, PR-URL speichern
   finish-ticket T-001                 Status auf done (post-merge)
@@ -2343,6 +2373,11 @@ if (require.main === module) {
             ? JSON.stringify(next, null, 2)
             : 'Kein startbares Ticket im aktiven Sprint.'
         );
+        break;
+      }
+      case 'branch-for': {
+        if (!args[0]) throw new Error('branch-for braucht eine Ticket-ID.');
+        console.log(JSON.stringify(branchFor(readBoard(), args[0])));
         break;
       }
       case 'start-ticket': {

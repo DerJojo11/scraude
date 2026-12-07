@@ -130,6 +130,10 @@ Außenwirkung**. Ein Branch ist beides nicht — ein PR ist beides.
 
 ## Wer setzt das Ticket um — Modellwahl nach A/K
 
+Ist das Studio installiert, entscheidet zuerst `studio route T-<id>`
+(Skill `ticket-start`): `junior` geht über `studio start` an senior-junior,
+`warten` startet nicht. Nur bei `senior` gilt der Rest dieses Abschnitts.
+
 Nach `start-ticket`, vor der ersten Zeile Code:
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/board-store.js" model-for T-<id>`
 

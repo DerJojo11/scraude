@@ -475,6 +475,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/board-store.js" <befehl>
 | `impact` | wie viele Tickets hängen an jedem — die Zahl hinter der Spike-Priorität |
 | `model-for [T-001]` | Modell und Effort für dieses Ticket |
 | `next-ticket` · `start-ticket` · `resume-ticket` | nächstes unblockiertes Ticket, starten, fortsetzen |
+| `branch-for T-001` | Branch und Base eines Tickets, ohne etwas zu ändern (für Umsetzer außerhalb des Hauptthreads) |
 | `review-ticket T-001 [<pr-url>]` · `finish-ticket T-001` | in den Review, nach dem Merge auf `done` |
 | `plan-sprint '["T-001"]'` · `close-sprint [--force]` · `retro [S-01]` | Sprint fixieren, schließen, Zahlen ansehen |
 
@@ -488,6 +489,23 @@ Für Projekte mit mehreren Repos kommen vier dazu:
 | `chat <id> <repo> '["T-001"]'` · `chat <id> limit\|fehler\|archiviert\|geloescht` | Chat eintragen, als gescheitert oder abgeschlossen vermerken |
 
 Ohne Argument aufgerufen listet das Skript alle Befehle auf.
+
+### Mit nerdquest-studio und senior-junior
+
+Ist das Studio installiert (`studio` im `PATH`), fragt `/ticket-start` vor
+dem Start `studio route T-<id>`, wer umsetzt. Die Tabelle dahinter steht nur
+im Studio.
+
+- **junior**: `studio start T-<id>` übergibt das Ticket an senior-junior. Der
+  Junior arbeitet im Hintergrund auf `feature/T-<id>-<slug>`, der PR geht
+  gegen den Sprint-Branch, und senior-junior schreibt Status, Branch, PR und
+  Kennzahlen (`junior_lauf`, eine Notiz) über `update-ticket` zurück. Ist die
+  GPU aus, wartet das Ticket in der Warteschlange des Studios.
+- **senior**: wie ohne Studio, im Hauptthread oder beim `ticket-implementer`.
+- **warten**: Scraude nennt den Grund und startet nicht.
+
+`umsetzer` im Ticket (`"junior"`, `"senior"`, `null`) übersteuert die
+Entscheidung; das setzt nur der User. Ohne Studio ändert sich nichts.
 
 ---
 

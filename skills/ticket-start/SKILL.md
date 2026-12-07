@@ -8,6 +8,9 @@ allowed-tools:
   - Bash(git checkout:*)
   - Bash(git status:*)
   - Bash(git pull:*)
+  - Bash(command -v studio)
+  - Bash(studio route:*)
+  - Bash(studio start:*)
 ---
 
 Ticket-ID aus $ARGUMENTS. Ist sie leer, ermittelt
@@ -39,6 +42,29 @@ User als Bild zeigen, seine Anmerkungen ins Board schreiben, dann
 `update-ticket T-<id> '{"design":{"board":"<Seite / Board>","stand":"abgestimmt"}}'`.
 Erst danach weiter. Der Ablauf steht im Skill `board-management`, Abschnitt
 "Design".
+
+**Wer setzt um — das Studio entscheidet**, wenn es installiert ist
+(`command -v studio` findet es). Sonst diesen Abschnitt überspringen und
+weiter wie unten; das Studio ist keine Voraussetzung.
+
+`studio route T-<id>` gibt JSON aus: `{"umsetzer","regel","grund"}`. Die
+Tabelle dahinter steht genau einmal im Studio — nicht selbst nachbauen und
+nicht gegen sie argumentieren.
+
+- **`junior`**: nicht selbst starten, kein `start-ticket`, kein Branch im
+  Hauptthread. `studio start T-<id>` übergibt das Ticket an senior-junior
+  (läuft im Hintergrund, PR gegen den Sprint-Branch, schreibt Status, PR und
+  Kennzahlen selbst ins Board) — oder reiht es in die Junior-Warteschlange
+  ein, wenn die GPU aus ist. Der Skill endet hier mit **einer** Zeile:
+  Ticket, Regel, „läuft beim Junior“ bzw. „wartet in der Warteschlange“.
+- **`warten`**: den Grund melden, nicht starten.
+- **`senior`**: weiter wie unten.
+- Meldet `studio route` einen Fehler (z. B. kein Studio-Projekt hier),
+  weiter wie unten und den Fehler in der Bestätigung nennen.
+
+Übersteuern ist eine Entscheidung des Users, nicht des Ablaufs: nur wenn er
+es sagt, `update-ticket T-<id> '{"umsetzer":"senior"}'` (bzw. `"junior"`,
+`null` hebt es auf).
 
 Dann:
 1. `node "${CLAUDE_PLUGIN_ROOT}/scripts/board-store.js" start-ticket T-<id>`
