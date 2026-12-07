@@ -1,6 +1,6 @@
 {
   "name": "scraude",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Autonomer Scrum-Ablauf für Claude Code: Wissensspeicher mit Veto-Pflicht, Akzeptanzkriterien und Gatekeeper, Sprint-Branch, isolierte Umsetzung und AC-Abnahme, echte PR-Erstellung.",
   "author": {
     "name": "Johannes Alecke",
